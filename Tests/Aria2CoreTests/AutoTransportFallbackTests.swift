@@ -60,4 +60,37 @@ struct AutoTransportFallbackTests {
             _ = try await auto.send(method: "aria2.getVersion", params: [])
         }
     }
+
+    @Test("Concurrent send() racing with close() never crashes invalidated URLSession")
+    func sendRacingWithCloseNeverCrashes() async throws {
+        let profile = ServerProfile(name: "Race", rpcURLString: "http://127.0.0.1:1/jsonrpc", transport: .auto)
+        let config = ResolvedServerConfig(profile: profile, secrets: ServerSecrets())
+        let endpoints = try RPCURLBuilder.build(from: profile.rpcURLString)
+
+        for _ in 0..<25 {
+            let http = HTTPJSONRPCTransport(endpoints: endpoints, config: config)
+            let ws = WebSocketJSONRPCTransport(endpoints: endpoints, config: config)
+            let auto = AutoAria2Transport(preference: .auto, httpTransport: http, wsTransport: ws)
+
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    _ = try? await auto.send(method: "aria2.getVersion", params: [])
+                }
+                group.addTask {
+                    _ = try? await http.send(method: "aria2.getVersion", params: [])
+                }
+                group.addTask {
+                    await auto.close()
+                }
+            }
+
+            // Sending after close() must cleanly throw CancellationError, never SIGABRT
+            await #expect(throws: CancellationError.self) {
+                _ = try await http.send(method: "aria2.getVersion", params: [])
+            }
+            await #expect(throws: CancellationError.self) {
+                _ = try await auto.send(method: "aria2.getVersion", params: [])
+            }
+        }
+    }
 }

@@ -213,6 +213,8 @@ final class AppStore {
     let timestampTracker: TaskTimestampTracker
 
     private var client: Aria2Client?
+    private var connectTask: Task<Void, Never>?
+    private var connectionGeneration: Int = 0
     private var pollTask: Task<Void, Never>?
     private var isRefreshingSnapshot: Bool = false
     private var lastDockBadgeLabel: String?
@@ -436,21 +438,30 @@ final class AppStore {
         hasCompletedInitialSnapshot = false
         knownTaskGIDs.removeAll()
         knownActiveGIDs.removeAll()
-        Task {
+        connectTask?.cancel()
+        connectTask = Task {
             await connect(to: id)
         }
     }
 
     func connect(to serverID: UUID) async {
+        connectionGeneration += 1
+        let gen = connectionGeneration
+
         pollTask?.cancel()
         pollTask = nil
-        await client?.close()
+        let previousClient = client
         client = nil
+        if let previousClient {
+            await previousClient.close()
+        }
 
+        guard gen == connectionGeneration, !Task.isCancelled else { return }
         guard let profile = profiles.first(where: { $0.id == serverID }) else { return }
         connectionState = .connecting
 
         let resolved = repository.resolve(profile)
+        var createdClient: Aria2Client?
         do {
             let newClient = try Aria2Client(config: resolved) { [weak self] method, _ in
                 if method.hasPrefix("aria2.on") {
@@ -459,12 +470,28 @@ final class AppStore {
                     }
                 }
             }
+            createdClient = newClient
             self.client = newClient
             let diag = try await newClient.testConnection()
+            guard gen == connectionGeneration, !Task.isCancelled else {
+                await newClient.close()
+                return
+            }
             self.connectionState = .connected(transport: diag.transport, version: diag.version)
             await refreshNow()
+            guard gen == connectionGeneration, !Task.isCancelled else { return }
             startPolling(intervalSeconds: profile.refreshIntervalSeconds)
+        } catch is CancellationError {
+            if let createdClient, gen != connectionGeneration {
+                await createdClient.close()
+            }
         } catch {
+            guard gen == connectionGeneration, !Task.isCancelled else {
+                if let createdClient {
+                    await createdClient.close()
+                }
+                return
+            }
             self.connectionState = .error(localizedErrorText(error, zh: isZH))
             startPolling(intervalSeconds: max(3.0, profile.refreshIntervalSeconds))
         }
@@ -505,13 +532,16 @@ final class AppStore {
 
     func refreshNow() async {
         guard let client, !isRefreshingSnapshot else { return }
+        let gen = connectionGeneration
         isRefreshingSnapshot = true
         defer { isRefreshingSnapshot = false }
         do {
             let snapshot = try await client.fetchSnapshot()
+            guard gen == connectionGeneration, !Task.isCancelled else { return }
             applySnapshot(snapshot)
             if case .error = connectionState {
                 if let ver = try? await client.getVersion() {
+                    guard gen == connectionGeneration else { return }
                     connectionState = .connected(transport: snapshot.transport, version: ver.version)
                 } else {
                     connectionState = .connected(transport: snapshot.transport, version: "")
@@ -523,7 +553,10 @@ final class AppStore {
             if showInspector, let selected = primarySelectedTask {
                 await refreshInspectorIfNeeded(for: selected, force: false)
             }
+        } catch is CancellationError {
+            return
         } catch {
+            guard gen == connectionGeneration, !Task.isCancelled else { return }
             let msg = localizedErrorText(error, zh: isZH)
             if case .error(let existing) = connectionState, existing == msg {
                 // Skip redundant @Observable invalidation while error persists

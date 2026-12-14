@@ -97,6 +97,8 @@ public final class HTTPJSONRPCTransport: Aria2Transport, @unchecked Sendable {
     private let timeout: TimeInterval
     private let session: URLSession
     private let delegate: TLSSessionDelegate
+    private let stateLock = NSLock()
+    private var isClosed = false
 
     public init(
         endpoints: RPCEndpoints,
@@ -138,7 +140,9 @@ public final class HTTPJSONRPCTransport: Aria2Transport, @unchecked Sendable {
 
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await performDataRequest(request)
+        } catch is CancellationError {
+            throw CancellationError()
         } catch let urlError as URLError {
             throw Aria2Error.classifyURLError(urlError)
         } catch {
@@ -151,12 +155,14 @@ public final class HTTPJSONRPCTransport: Aria2Transport, @unchecked Sendable {
 
         // aria2 returns HTTP 400 with a JSON-RPC error payload (e.g., Unauthorized) in some versions.
         if !(200...299).contains(http.statusCode) {
-            if let decoded = try? JSONDecoder().decode(JSONRPCEncoder.Response.self, from: data),
-               let rpcErr = decoded.error {
-                if rpcErr.code == 1 && rpcErr.message.lowercased().contains("unauthorized") {
+            if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let errDict = root["error"] as? [String: Any] {
+                let code = (errDict["code"] as? NSNumber)?.intValue ?? -1
+                let message = (errDict["message"] as? String) ?? "RPC error"
+                if code == 1 && message.lowercased().contains("unauthorized") {
                     throw Aria2Error.unauthorizedSecret
                 }
-                throw Aria2Error.rpcError(code: rpcErr.code, message: rpcErr.message)
+                throw Aria2Error.rpcError(code: code, message: message)
             }
             let detail = String(data: data.prefix(200), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
             throw Aria2Error.httpError(statusCode: http.statusCode, detail: detail?.isEmpty == true ? nil : detail)
@@ -165,8 +171,57 @@ public final class HTTPJSONRPCTransport: Aria2Transport, @unchecked Sendable {
         return try JSONRPCEncoder.decodeResponse(data)
     }
 
+    /// Creates and resumes the `URLSessionDataTask` under `stateLock` so `close()` can never
+    /// invalidate `session` concurrently with task creation (which throws an uncaught CFNetwork exception).
+    private func performDataRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        final class TaskHolder: @unchecked Sendable {
+            private let lock = NSLock()
+            var task: URLSessionDataTask?
+            func set(_ t: URLSessionDataTask) {
+                lock.lock(); task = t; lock.unlock()
+            }
+            func cancel() {
+                lock.lock(); let t = task; lock.unlock()
+                t?.cancel()
+            }
+        }
+
+        let holder = TaskHolder()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                stateLock.lock()
+                if isClosed || Task.isCancelled {
+                    stateLock.unlock()
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                let dataTask = session.dataTask(with: request) { data, response, error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                    } else if let data, let response {
+                        continuation.resume(returning: (data, response))
+                    } else {
+                        continuation.resume(throwing: Aria2Error.connectionFailed("Empty HTTP response."))
+                    }
+                }
+                holder.set(dataTask)
+                dataTask.resume()
+                stateLock.unlock()
+            }
+        } onCancel: {
+            holder.cancel()
+        }
+    }
+
     public func close() async {
+        stateLock.lock()
+        guard !isClosed else {
+            stateLock.unlock()
+            return
+        }
+        isClosed = true
         session.invalidateAndCancel()
+        stateLock.unlock()
     }
 }
 
@@ -179,6 +234,7 @@ public actor WebSocketJSONRPCTransport: Aria2Transport {
     private let session: URLSession
     private let delegate: TLSSessionDelegate
 
+    private var isClosed: Bool = false
     private var task: URLSessionWebSocketTask?
     private var receiveLoopTask: Task<Void, Never>?
     private var pending: [String: CheckedContinuation<Data, Error>] = [:]
@@ -206,7 +262,10 @@ public actor WebSocketJSONRPCTransport: Aria2Transport {
         self.session = URLSession(configuration: cfg, delegate: tlsDelegate, delegateQueue: nil)
     }
 
-    private func ensureConnected() -> URLSessionWebSocketTask {
+    private func ensureConnected() throws -> URLSessionWebSocketTask {
+        guard !isClosed && !Task.isCancelled else {
+            throw CancellationError()
+        }
         if let existing = task, existing.state == .running {
             return existing
         }
@@ -265,19 +324,19 @@ public actor WebSocketJSONRPCTransport: Aria2Transport {
     }
 
     private func handleIncoming(_ data: Data) {
-        guard let envelope = try? JSONDecoder().decode(JSONValue.self, from: data),
-              let obj = envelope.objectValue else {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return
         }
 
-        if let id = obj["id"]?.stringValue, let cont = pending.removeValue(forKey: id) {
+        if let id = obj["id"] as? String, let cont = pending.removeValue(forKey: id) {
             cont.resume(returning: data)
             return
         }
 
         // Push notification from aria2 (e.g. aria2.onDownloadComplete)
-        if let method = obj["method"]?.stringValue,
-           let gid = obj["params"]?.arrayValue?.first?["gid"]?.stringValue {
+        if let method = obj["method"] as? String,
+           let params = obj["params"] as? [[String: Any]],
+           let gid = params.first?["gid"] as? String {
             notificationHandler?(method, gid)
         }
     }
@@ -297,6 +356,9 @@ public actor WebSocketJSONRPCTransport: Aria2Transport {
     }
 
     public func send(method: String, params: [JSONValue]) async throws -> JSONValue {
+        guard !isClosed && !Task.isCancelled else {
+            throw CancellationError()
+        }
         let id = UUID().uuidString
         let payload = try JSONRPCEncoder.encodeRequest(
             id: id,
@@ -308,7 +370,7 @@ public actor WebSocketJSONRPCTransport: Aria2Transport {
             throw Aria2Error.decodingError("Failed to encode UTF-8 JSON-RPC request.")
         }
 
-        let wsTask = ensureConnected()
+        let wsTask = try ensureConnected()
 
         let timeoutNanos = UInt64(max(1.0, timeout) * 1_000_000_000)
         let timeoutWatcher = Task { [weak self] in
@@ -317,20 +379,30 @@ public actor WebSocketJSONRPCTransport: Aria2Transport {
         }
         defer { timeoutWatcher.cancel() }
 
-        let responseData: Data = try await withCheckedThrowingContinuation { cont in
-            pending[id] = cont
-            wsTask.send(.string(jsonString)) { [weak self] sendError in
-                if let sendError {
-                    let mapped: Aria2Error
-                    if let urlErr = sendError as? URLError {
-                        mapped = .webSocketUpgradeFailed(urlErr.localizedDescription)
-                    } else {
-                        mapped = .webSocketUpgradeFailed(sendError.localizedDescription)
-                    }
-                    Task {
-                        await self?.failPending(id: id, with: mapped)
+        let responseData: Data = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                if isClosed || Task.isCancelled {
+                    cont.resume(throwing: CancellationError())
+                    return
+                }
+                pending[id] = cont
+                wsTask.send(.string(jsonString)) { [weak self] sendError in
+                    if let sendError {
+                        let mapped: Aria2Error
+                        if let urlErr = sendError as? URLError {
+                            mapped = .webSocketUpgradeFailed(urlErr.localizedDescription)
+                        } else {
+                            mapped = .webSocketUpgradeFailed(sendError.localizedDescription)
+                        }
+                        Task {
+                            await self?.failPending(id: id, with: mapped)
+                        }
                     }
                 }
+            }
+        } onCancel: {
+            Task { [weak self] in
+                await self?.failPending(id: id, with: CancellationError())
             }
         }
 
@@ -338,11 +410,13 @@ public actor WebSocketJSONRPCTransport: Aria2Transport {
     }
 
     public func close() async {
+        guard !isClosed else { return }
+        isClosed = true
         receiveLoopTask?.cancel()
         receiveLoopTask = nil
         task?.cancel(with: .goingAway, reason: nil)
         task = nil
-        failAllPending(with: Aria2Error.notConnected)
+        failAllPending(with: CancellationError())
         session.invalidateAndCancel()
     }
 }
@@ -353,6 +427,7 @@ public actor AutoAria2Transport {
     private let httpTransport: any Aria2Transport
     private let wsTransport: any Aria2Transport
 
+    private var isClosed: Bool = false
     private var activeMode: Mode
     public private(set) var fellBackFromWebSocket: Bool = false
     public private(set) var fallbackReason: String?
@@ -386,6 +461,9 @@ public actor AutoAria2Transport {
     }
 
     public func send(method: String, params: [JSONValue]) async throws -> JSONValue {
+        guard !isClosed && !Task.isCancelled else {
+            throw CancellationError()
+        }
         switch preference {
         case .http:
             return try await httpTransport.send(method: method, params: params)
@@ -400,7 +478,12 @@ public actor AutoAria2Transport {
 
             do {
                 return try await wsTransport.send(method: method, params: params)
+            } catch is CancellationError {
+                throw CancellationError()
             } catch let err as Aria2Error {
+                guard !isClosed && !Task.isCancelled else {
+                    throw CancellationError()
+                }
                 // Only fall back to HTTP on transport/WebSocket-upgrade issues — not on bad RPC secret or TLS error
                 switch err {
                 case .unauthorizedSecret, .rpcError, .tlsError:
@@ -412,6 +495,9 @@ public actor AutoAria2Transport {
                     return try await httpTransport.send(method: method, params: params)
                 }
             } catch {
+                guard !isClosed && !Task.isCancelled else {
+                    throw CancellationError()
+                }
                 fellBackFromWebSocket = true
                 fallbackReason = error.localizedDescription
                 activeMode = .http
@@ -421,6 +507,7 @@ public actor AutoAria2Transport {
     }
 
     public func close() async {
+        isClosed = true
         await wsTransport.close()
         await httpTransport.close()
     }
