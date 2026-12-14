@@ -130,8 +130,10 @@ struct MinimalView: View {
                 .background(FlowPalette.subtleFill, in: Capsule())
                 .overlay(Capsule().strokeBorder(FlowPalette.hairline, lineWidth: 0.6))
             }
-            .menuStyle(.borderlessButton)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
             .menuIndicator(.hidden)
+            .tint(.secondary)
             .fixedSize()
 
             Spacer(minLength: 8)

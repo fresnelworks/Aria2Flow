@@ -267,6 +267,9 @@ struct ContentView: View {
                             .font(.system(size: 10.5, weight: .medium))
                         Text(store.sortOrder.title(zh: store.isZH))
                             .font(.system(size: 11.5, weight: .medium))
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(.tertiary)
                     }
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 9)
@@ -277,7 +280,10 @@ struct ContentView: View {
                             .strokeBorder(FlowPalette.hairline, lineWidth: 0.6)
                     )
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .tint(.secondary)
                 .fixedSize()
 
                 QuietIconButton(
