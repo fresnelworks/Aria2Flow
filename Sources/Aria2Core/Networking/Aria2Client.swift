@@ -94,25 +94,43 @@ public actor Aria2Client {
             throw Aria2Error.invalidURL("Server address cannot be empty.")
         }
 
+        // Extract embedded `token:<secret>@` or `user:pass@` if caller passed a raw tokenized URL directly
+        var effectiveProfile = baseProfile
+        var effectiveSecrets = secrets
+        var effectiveAddress = trimmed
+        if let parsed = RPCURLBuilder.parseSmartInput(trimmed) {
+            if let extractedSecret = parsed.extractedRPCSecret, effectiveSecrets.rpcSecret.isEmpty {
+                effectiveSecrets.rpcSecret = extractedSecret
+                effectiveAddress = parsed.cleanRPCURL
+            } else if let user = parsed.extractedBasicUsername, effectiveProfile.proxyAuthKind == .none {
+                effectiveProfile.proxyAuthKind = .basic
+                effectiveProfile.proxyUsername = user
+                if let pass = parsed.extractedBasicPassword {
+                    effectiveSecrets.proxyPasswordOrToken = pass
+                }
+                effectiveAddress = parsed.cleanRPCURL
+            }
+        }
+
         let candidates: [String]
-        if trimmed.contains("://") {
-            candidates = [trimmed]
+        if effectiveAddress.contains("://") {
+            candidates = [effectiveAddress]
         } else {
-            let hasExplicitPort = trimmed.split(separator: "/").first?.contains(":") == true
+            let hasExplicitPort = effectiveAddress.split(separator: "/").first?.contains(":") == true
             if hasExplicitPort {
-                candidates = ["https://" + trimmed, "http://" + trimmed]
+                candidates = ["https://" + effectiveAddress, "http://" + effectiveAddress]
             } else {
-                candidates = ["https://" + trimmed, "http://" + trimmed + ":6800"]
+                candidates = ["https://" + effectiveAddress, "http://" + effectiveAddress + ":6800"]
             }
         }
 
         var lastError: Error = Aria2Error.invalidURL(trimmed)
         for urlCandidate in candidates {
-            var probeProfile = baseProfile
+            var probeProfile = effectiveProfile
             probeProfile.rpcURLString = urlCandidate
             probeProfile.transport = .auto
             let client = try Aria2Client(
-                config: ResolvedServerConfig(profile: probeProfile, secrets: secrets),
+                config: ResolvedServerConfig(profile: probeProfile, secrets: effectiveSecrets),
                 sessionConfiguration: sessionConfiguration
             )
             defer {

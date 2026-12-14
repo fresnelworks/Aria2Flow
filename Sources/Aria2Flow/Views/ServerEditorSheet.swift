@@ -202,6 +202,9 @@ struct ServerEditorSheet: View {
                 TextField(tr(store.isZH, "Name", "名称"), text: $name, prompt: Text("Home NAS"))
                 TextField(tr(store.isZH, "RPC URL", "RPC 地址"), text: $rpcURLString, prompt: Text("https://aria2.example.com/jsonrpc"))
                     .font(.body.monospaced())
+                    .onChange(of: rpcURLString) { _, newValue in
+                        applySmartExtraction(from: newValue)
+                    }
 
                 Picker(tr(store.isZH, "Transport", "传输协议"), selection: $transport) {
                     Text(tr(store.isZH, "Auto", "自动")).tag(TransportPreference.auto)
@@ -400,10 +403,10 @@ struct ServerEditorSheet: View {
         testStatusText = nil
         guard let parsed = RPCURLBuilder.parseSmartInput(raw) else { return }
 
-        if let secret = parsed.extractedRPCSecret, rpcSecret.isEmpty {
+        if let secret = parsed.extractedRPCSecret {
             rpcSecret = secret
             rpcURLString = parsed.cleanRPCURL
-        } else if let user = parsed.extractedBasicUsername, proxyAuthKind == .none {
+        } else if let user = parsed.extractedBasicUsername {
             proxyAuthKind = .basic
             proxyUsername = user
             if let pass = parsed.extractedBasicPassword {
@@ -424,7 +427,29 @@ struct ServerEditorSheet: View {
             policy = .systemTrust
         }
 
-        let effectiveURL = diag?.resolvedRPCURL ?? rpcURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+        var rawURL = rpcURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+        var effectiveSecret = rpcSecret
+        var effectiveProxyKind = proxyAuthKind
+        var effectiveProxyUser = proxyUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        var effectiveProxyPass = proxyPasswordOrToken
+
+        if let parsed = RPCURLBuilder.parseSmartInput(rawURL) {
+            if let extracted = parsed.extractedRPCSecret {
+                if effectiveSecret.isEmpty { effectiveSecret = extracted }
+                rawURL = parsed.cleanRPCURL
+            } else if let user = parsed.extractedBasicUsername {
+                if effectiveProxyKind == .none {
+                    effectiveProxyKind = .basic
+                    effectiveProxyUser = user
+                    if let pass = parsed.extractedBasicPassword {
+                        effectiveProxyPass = pass
+                    }
+                }
+                rawURL = parsed.cleanRPCURL
+            }
+        }
+
+        let effectiveURL = diag?.resolvedRPCURL ?? rawURL
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let fallbackName = (try? RPCURLBuilder.build(from: effectiveURL).httpURL.host) ?? "Aria2 Server"
 
@@ -437,8 +462,8 @@ struct ServerEditorSheet: View {
             name: trimmedName.isEmpty ? fallbackName : trimmedName,
             rpcURLString: effectiveURL,
             transport: configMode == .autoDetect ? .auto : transport,
-            proxyAuthKind: proxyAuthKind,
-            proxyUsername: proxyUsername.trimmingCharacters(in: .whitespacesAndNewlines),
+            proxyAuthKind: effectiveProxyKind,
+            proxyUsername: effectiveProxyUser,
             tlsPolicy: policy,
             defaultDownloadDir: effectiveDir,
             localMountPath: localMountPath.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -451,8 +476,8 @@ struct ServerEditorSheet: View {
         )
 
         let secrets = ServerSecrets(
-            rpcSecret: rpcSecret,
-            proxyPasswordOrToken: proxyPasswordOrToken,
+            rpcSecret: effectiveSecret,
+            proxyPasswordOrToken: effectiveProxyPass,
             customHeaders: customHeaders.filter { !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         )
 
