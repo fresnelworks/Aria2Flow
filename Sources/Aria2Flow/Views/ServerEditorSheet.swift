@@ -161,7 +161,7 @@ struct ServerEditorSheet: View {
                     )
                     detectedRow(
                         tr(store.isZH, "Transport", "传输协议"),
-                        lastDiagnostics.map { "\($0.transport.rawValue) (verified)" }
+                        lastDiagnostics.map { "\($0.transport.rawValue) \(tr(store.isZH, "(verified)", "（已验证）"))" }
                             ?? tr(store.isZH, "Auto (WSS → HTTPS / WS → HTTP)", "自动探测 (WSS → HTTPS / WS → HTTP)")
                     )
                     if proxyAuthKind != .none {
@@ -254,9 +254,9 @@ struct ServerEditorSheet: View {
                 } else if proxyAuthKind == .customHeaders {
                     ForEach($customHeaders) { $header in
                         HStack(spacing: 6) {
-                            TextField("Header Name", text: $header.name)
+                            TextField(tr(store.isZH, "Header Name", "请求头名称"), text: $header.name)
                                 .font(.caption.monospaced())
-                            TextField("Value", text: $header.value)
+                            TextField(tr(store.isZH, "Value", "值"), text: $header.value)
                                 .font(.caption.monospaced())
                             Button {
                                 customHeaders.removeAll { $0.id == header.id }
@@ -284,7 +284,7 @@ struct ServerEditorSheet: View {
                 }
 
                 if tlsMode == "pinnedSHA256" {
-                    TextField("SHA-256 Fingerprint", text: $pinnedFingerprint, prompt: Text("ab:cd:ef:..."))
+                    TextField(tr(store.isZH, "SHA-256 Fingerprint", "SHA-256 指纹"), text: $pinnedFingerprint, prompt: Text("ab:cd:ef:..."))
                         .font(.caption.monospaced())
                 }
 
@@ -536,7 +536,7 @@ struct ServerEditorSheet: View {
                 }
             } catch {
                 testSucceeded = false
-                testStatusText = error.localizedDescription
+                testStatusText = localizedErrorText(error, zh: store.isZH)
             }
             isTesting = false
         }

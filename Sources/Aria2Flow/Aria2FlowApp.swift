@@ -121,6 +121,22 @@ struct Aria2FlowApp: App {
                     }
                 }
                 .keyboardShortcut("i", modifiers: [.command, .option])
+
+                Divider()
+
+                Menu(tr(store.isZH, "Language / 语言", "语言 / Language")) {
+                    ForEach(AppLanguage.allCases) { lang in
+                        Button {
+                            store.language = lang
+                        } label: {
+                            if store.language == lang {
+                                Label(lang.label(zh: store.isZH), systemImage: "checkmark")
+                            } else {
+                                Text(lang.label(zh: store.isZH))
+                            }
+                        }
+                    }
+                }
             }
         }
 

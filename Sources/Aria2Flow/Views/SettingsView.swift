@@ -247,7 +247,7 @@ private struct LocalDaemonSettingsTab: View {
                                 .fill(status.isRunning ? Color.green : Color.secondary)
                                 .frame(width: 8, height: 8)
                             Text(status.isRunning
-                                 ? "Running (PID \(status.pid ?? 0))"
+                                 ? tr(store.isZH, "Running (PID \(status.pid ?? 0))", "运行中 (PID \(status.pid ?? 0))")
                                  : tr(store.isZH, "Stopped", "已停止"))
                                 .font(.caption.monospacedDigit())
                         }

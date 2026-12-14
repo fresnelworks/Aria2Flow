@@ -366,7 +366,7 @@ final class AppStore {
             await refreshNow()
             startPolling(intervalSeconds: profile.refreshIntervalSeconds)
         } catch {
-            self.connectionState = .error(error.localizedDescription)
+            self.connectionState = .error(localizedErrorText(error, zh: isZH))
             startPolling(intervalSeconds: max(3.0, profile.refreshIntervalSeconds))
         }
     }
@@ -402,7 +402,7 @@ final class AppStore {
                 await refreshInspectorIfNeeded(for: selected, force: false)
             }
         } catch {
-            connectionState = .error(error.localizedDescription)
+            connectionState = .error(localizedErrorText(error, zh: isZH))
         }
     }
 
@@ -542,7 +542,7 @@ final class AppStore {
             }
             return false
         } catch {
-            showBanner(error.localizedDescription, isError: true)
+            showBanner(localizedErrorText(error, zh: isZH), isError: true)
             return false
         }
     }

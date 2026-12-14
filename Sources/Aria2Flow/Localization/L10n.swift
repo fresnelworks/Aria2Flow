@@ -1,3 +1,4 @@
+import Aria2Core
 import Foundation
 
 enum AppLanguage: String, CaseIterable, Identifiable {
@@ -30,4 +31,11 @@ enum AppLanguage: String, CaseIterable, Identifiable {
 
 func tr(_ zh: Bool, _ enText: String, _ zhText: String) -> String {
     zh ? zhText : enText
+}
+
+func localizedErrorText(_ error: Error, zh: Bool) -> String {
+    if let ariaErr = error as? Aria2Error {
+        return ariaErr.localizedMessage(zh: zh)
+    }
+    return error.localizedDescription
 }

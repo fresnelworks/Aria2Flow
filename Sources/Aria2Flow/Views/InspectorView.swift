@@ -375,7 +375,7 @@ struct InspectorView: View {
                             Text("\(peer.ip):\(peer.port)")
                                 .font(.system(size: 11.5).monospaced())
                             if peer.seeder {
-                                Text("Seeder")
+                                Text(tr(store.isZH, "Seeder", "做种者"))
                                     .font(.system(size: 10))
                                     .foregroundStyle(.secondary)
                             }

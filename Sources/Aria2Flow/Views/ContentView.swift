@@ -194,6 +194,19 @@ struct ContentView: View {
                 Button(tr(store.isZH, "Refresh Now", "立即刷新")) {
                     Task { await store.refreshNow() }
                 }
+                Menu(tr(store.isZH, "Language / 语言", "语言 / Language")) {
+                    ForEach(AppLanguage.allCases) { lang in
+                        Button {
+                            store.language = lang
+                        } label: {
+                            if store.language == lang {
+                                Label(lang.label(zh: store.isZH), systemImage: "checkmark")
+                            } else {
+                                Text(lang.label(zh: store.isZH))
+                            }
+                        }
+                    }
+                }
             } label: {
                 Image(systemName: "ellipsis.circle")
                     .font(.system(size: 13))

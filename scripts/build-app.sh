@@ -14,7 +14,11 @@ cd "$ROOT_DIR"
 echo "==> Building Aria2Flow ($VERSION, build $BUILD_NUMBER)..."
 if [[ "$UNIVERSAL" == "1" ]]; then
     swift build -c release --arch arm64 --arch x86_64
-    BIN_PATH=".build/apple/Products/Release/Aria2Flow"
+    BIN_DIR="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
+    BIN_PATH="$BIN_DIR/Aria2Flow"
+    if [[ ! -f "$BIN_PATH" && -f ".build/apple/Products/Release/Aria2Flow" ]]; then
+        BIN_PATH=".build/apple/Products/Release/Aria2Flow"
+    fi
 else
     swift build -c release
     BIN_PATH="$(swift build -c release --show-bin-path)/Aria2Flow"
