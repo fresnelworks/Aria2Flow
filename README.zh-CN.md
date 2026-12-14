@@ -13,6 +13,9 @@
   </p>
 
   <p>
+    <a href="https://github.com/natelindev/Aria2Flow/releases/latest">
+      <img src="https://img.shields.io/github/v/release/natelindev/Aria2Flow?color=155EEF" alt="最新版本" />
+    </a>
     <a href="https://github.com/natelindev/Aria2Flow/actions/workflows/ci.yml">
       <img src="https://github.com/natelindev/Aria2Flow/actions/workflows/ci.yml/badge.svg" alt="CI 状态" />
     </a>
@@ -82,41 +85,52 @@
 
 ### 为远程 HTTPS / WSS 而生的网络与安全架构
 - **零第三方网络库依赖：** 完全基于 Apple 原生 `URLSession` 与 `URLSessionWebSocketTask` 实现。
-- **自动（WSS → HTTPS）传输引擎：** 优先使用 WebSocket 实时推送事件；当反代未开启 WebSocket 升级时，自动无感降级为 HTTPS JSON-RPC。
-- **安全传递复杂密钥：** `--rpc-secret` 严格放在 JSON-RPC `params` 中（`token:<secret>`），绝不暴露在 URL 内，完美支持 `@`、`/`、`:`、`%`、`#` 与空格等任意字符。
+- **自动（WSS ↔ HTTPS）传输引擎：** 优先使用 WebSocket 实时推送事件；当反代未开启 WebSocket 升级时，自动无感降级为 HTTPS JSON-RPC，绝不重放存在歧义的写入型 RPC，并在瞬时断开后通过只读探测自动恢复 WebSocket。
+- **安全传递复杂密钥与重定向防护：** `--rpc-secret` 严格放在 JSON-RPC `params` 中（`token:<secret>`），绝不暴露在 URL 内，完美支持 `@`、`/`、`:`、`%`、`#` 与空格等任意字符；拦截 RPC 接口的跨站/降级 HTTP 重定向，且 TLS 校验失败时绝不回退至明文 HTTP。
 - **反代认证与自定义请求头：** 支持独立配置 HTTP Basic、Bearer Token 或自定义 Header（如 Cloudflare Access 的 `CF-Access-Client-Id` / `CF-Access-Client-Secret`）。
 - **细粒度 TLS 证书策略：** 按服务器分别配置系统默认信任、叶子证书 SHA-256 指纹锁定，或局域网自签名证书放行。
-- **开源版零钥匙串弹窗（混合凭据存储）：** 证书签名版本自动使用 macOS 钥匙串；社区免费开源版（Ad-hoc 签名）自动使用仅当前用户可读的 `0600` 独立凭据文件（`credentials.json`，与 `servers.json` 彻底隔离），更新升级不再反复弹窗要求输入密码。
+- **开源版零钥匙串弹窗（混合凭据存储）：** 证书签名版本自动使用 macOS 钥匙串；社区免费开源版（Ad-hoc 签名）自动使用原子创建的 `0600` 独立凭据文件（`credentials.json`，与 `servers.json` 彻底隔离），更新升级不再反复弹窗要求输入密码。
 
 ### 克制精致的原生 macOS 体验
 - **极简 / 完整双模式（`⌘\` 一键切换）：**
   - **极简模式（默认）：** 仅保留快速输入栏、拖放区和当前活动下载，轻量不打扰。
-  - **完整模式：** 半透明单色侧边栏、实时下载/上传速率曲线、基于 `NSTableView` 虚拟化渲染的高性能列表（数百条任务依然流畅），以及可折叠右侧检查器（`⌥⌘I`），支持分段位图（Bitfield）、种子文件勾选、Peer/Tracker 查看与单任务参数修改。
+  - **完整模式：** 半透明单色侧边栏与多服务器并发连接（0ms 瞬切并实时显示状态）、实时下载/上传速率曲线、基于 `NSTableView` 虚拟化渲染的多选任务列表（支持 `⌘-点击`、`⇧-点击`、`⇧⌘A`），以及可折叠右侧检查器（`⌥⌘I`），支持分段位图（Bitfield）、种子文件夹树形勾选、镜像链接编辑、Peer/Tracker 查看与单任务参数修改。
   - 两种模式**各自独立记忆上次调整的窗口大小**。
-- **菜单栏后台驻留模式：** 默认开启——关闭主窗口（`⌘W`）后自动隐藏程序坞（Dock）图标，仅保留菜单栏图标显示实时网速、快速新建下载与一键暂停/继续，随时可在 **设置 → 通用** 中关闭此行为。
-- **一键清理失败任务：** 支持一键清空全部失败/已移除记录，并可勾选**同时删除本地残留文件与 `.aria2` 控制文件**。
-- **远程 NAS 路径映射：** 将远程下载目录（如 `/mnt/media/downloads`）映射为本地已挂载的 SMB/NFS 路径（`/Volumes/Media/downloads`），远程任务也能直接**在访达中显示**。
+- **菜单栏后台驻留与程序坞速率：** 默认开启——关闭主窗口（`⌘W`）后自动隐藏程序坞（Dock）图标，仅保留菜单栏图标显示实时汇总网速与活动任务数、快速新建下载与一键暂停/继续；可在 **设置 → 通用** 中配置登录时自动启动、启动时隐藏主窗口及程序坞图标实时速率。
+- **一键清理失败任务：** 支持一键清空全部失败/已移除记录，并可勾选**同时删除本地残留文件与 `.aria2` 控制文件**（优先移至废纸篓，拒绝目录与越界符号链接）。
+- **远程 NAS 路径映射：** 将远程下载目录（支持远程根目录 `/` 或子目录如 `/mnt/media/downloads`）映射为本地已挂载的 SMB/NFS 路径（`/Volumes/Media/downloads`），远程任务也能直接**在访达中显示**与安全清理。
+- **活动与 RPC 日志（`⌥⌘L`）：** 应用内直接查看自动脱敏的 RPC 活动记录、本地 `aria2c.log` 与 `aria2.conf`。
 - **中英文双语原生支持：** 内置完整的**简体中文**与 **English** 界面，一键切换。
 
 ### 本地 `aria2c` 托管与自动更新
-- **可选本地守护进程：** 自动检测 Homebrew 安装的 `aria2c`（`/opt/homebrew/bin/aria2c` 或 `/usr/local/bin/aria2c`），支持断点会话持久化与一键启停。
-- **自动更新：** 集成 **Sparkle 2** 自动更新框架并提供 **Homebrew Cask** 配置（[`Packaging/Homebrew/aria2flow.rb`](Packaging/Homebrew/aria2flow.rb)）。
+- **可选本地守护进程：** 自动检测 Homebrew 安装的 `aria2c`（`/opt/homebrew/bin/aria2c` 或 `/usr/local/bin/aria2c`）或自定义路径，支持断点会话持久化与一键启停。
+- **自动更新与 Homebrew Tap：** 集成 **Sparkle 2** 自动更新框架，并已发布官方 Homebrew Tap（[`natelindev/homebrew-tap`](https://github.com/natelindev/homebrew-tap)，Cask 定义同步保存于 [`Packaging/Homebrew/aria2flow.rb`](Packaging/Homebrew/aria2flow.rb)）。
 
 ---
 
 ## 安装方式
 
-### 方式一：下载安装包（通用版，支持 Apple Silicon 与 Intel Mac）
-前往 [**GitHub Releases**](https://github.com/natelindev/Aria2Flow/releases) 下载最新的通用二进制 `.dmg` / `.app`，将 **Aria2Flow.app** 拖入「应用程序」文件夹即可使用。
+### 方式一：Homebrew Cask（推荐）
+```bash
+brew tap natelindev/tap
+brew install --cask aria2flow
+```
+
+或一条命令直接安装：
+```bash
+brew install --cask natelindev/tap/aria2flow
+```
+
+后续更新：
+```bash
+brew upgrade --cask aria2flow
+```
+
+### 方式二：下载安装包（通用版，支持 Apple Silicon 与 Intel Mac）
+前往 [**GitHub Releases**](https://github.com/natelindev/Aria2Flow/releases/latest) 下载最新的通用二进制 `.zip`（`Aria2Flow-0.1.0.zip`），解压后将 **Aria2Flow.app** 拖入「应用程序」文件夹即可使用。
 
 > **开源未公证版本首次打开提示：** 首次启动可右键点击 **Aria2Flow.app** → **打开**，或在终端执行：
 > `xattr -dr com.apple.quarantine /Applications/Aria2Flow.app`
-
-### 方式二：Homebrew Cask
-```bash
-# 发布至 Tap / Homebrew Cask 后可直接安装：
-brew install --cask aria2flow
-```
 
 ### 方式三：从源码构建
 环境要求：**macOS 14+** 与 **Xcode / Swift 6**。
@@ -147,7 +161,7 @@ open dist/Aria2Flow.app
    - `https://aria2.example.com/jsonrpc`
    - `wss://aria2.example.com/jsonrpc`
    - `https://token:你的密钥@aria2.example.com/jsonrpc` *（自动提取密钥并从 URL 中剥离）*
-   - `192.168.1.50:6800`
+   - `http://192.168.1.50:6800` *（带密钥的局域网明文 HTTP 服务请显式填写 `http://`；无协议头的远程凭据地址默认仅通过 HTTPS 连接）*
 3. 如未内联粘贴，填入 **RPC 密钥 / 通行短语**，点击**检测并保存**即可。
 4. 如需配置 Cloudflare Access、HTTP Basic 认证、TLS 证书锁定或 NAS SMB 路径映射，点击右上角切换到**手动**模式。
 
@@ -161,7 +175,10 @@ open dist/Aria2Flow.app
 | `⇧⌘N` | 添加服务器 |
 | `⌘\` | 切换极简模式 / 完整模式 |
 | `⌥⌘I` | 显示 / 隐藏右侧检查器 |
+| `⌥⌘L` | 活动与 RPC 日志 |
 | `⌘P` | 暂停 / 继续选中任务 |
+| `⌘⌫` | 移除选中任务 |
+| `⇧⌘A` | 全选当前列表任务 |
 | `⌘R` | 立即刷新 |
 | `⌘0` | 显示主窗口 |
 | `⌘,` | 打开设置 |
@@ -171,9 +188,9 @@ open dist/Aria2Flow.app
 
 ## 项目架构
 
-- [`Sources/Aria2Core`](Sources/Aria2Core) — 纯 Swift 6 核心库，零 UI 依赖（`Aria2Client`、`AutoAria2Transport`、`HTTPJSONRPCTransport`、`WebSocketJSONRPCTransport`、`RPCURLBuilder`、`TLSSessionDelegate`、`HybridSecretStore`、`LocalAria2Manager`、`LocalFileCleaner`、`TrackerListFetcher`）。
-- [`Sources/Aria2Flow`](Sources/Aria2Flow) — 原生 macOS SwiftUI 应用层（`AppStore`、`MinimalView`、`ContentView`、`DownloadListView`、`InspectorView`、`ServerEditorSheet`、`SettingsView`、`MenuBarView`、`WindowModeConfigurator` 与 Sparkle 2 集成）。
-- [`Tests/Aria2CoreTests`](Tests/Aria2CoreTests) — Swift Testing 单元测试，覆盖 URL 规范化、HTTPS 与特殊字符密钥、反代认证头、WSS→HTTPS 自动降级、Bitfield 解析、磁力链元数据可见性、路径映射、本地残留清理与凭据隔离。
+- [`Sources/Aria2Core`](Sources/Aria2Core) — 纯 Swift 6 核心库，零 UI 依赖（`Aria2Client`、`AutoAria2Transport`、`HTTPJSONRPCTransport`、`WebSocketJSONRPCTransport`、`RPCURLBuilder`、`TLSSessionDelegate`、`HybridSecretStore`、`LocalAria2Manager`、`LocalFileCleaner`、`FileTreeBuilder`、`RPCActivityLogger`、`TaskTimestampTracker`、`TrackerListFetcher`）。
+- [`Sources/Aria2Flow`](Sources/Aria2Flow) — 原生 macOS SwiftUI 应用层（`AppStore`、`MinimalView`、`ContentView`、`DownloadListView`、`InspectorView`、`ServerEditorSheet`、`SettingsView`、`MenuBarView`、`ActivityLogSheet`、`WindowModeConfigurator`、`DropPayloadLoader` 与 Sparkle 2 集成）。
+- [`Tests/Aria2CoreTests`](Tests/Aria2CoreTests) — 7 个测试套件共 35 项 Swift Testing 单元测试，覆盖 URL 规范化、HTTPS 与特殊字符密钥、反代认证头、HTTP 重定向拦截、TLS 证书指纹校验计数、WSS↔HTTPS 自动降级与写入防重放、请求取消、Bitfield 解析、种子文件树分组、磁力链元数据可见性、NAS 路径映射与描述符安全清理、以及凭据隔离与事务回滚。
 
 ---
 

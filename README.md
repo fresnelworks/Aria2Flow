@@ -13,6 +13,9 @@
   </p>
 
   <p>
+    <a href="https://github.com/natelindev/Aria2Flow/releases/latest">
+      <img src="https://img.shields.io/github/v/release/natelindev/Aria2Flow?color=155EEF" alt="Latest Release" />
+    </a>
     <a href="https://github.com/natelindev/Aria2Flow/actions/workflows/ci.yml">
       <img src="https://github.com/natelindev/Aria2Flow/actions/workflows/ci.yml/badge.svg" alt="CI Status" />
     </a>
@@ -82,40 +85,51 @@ Most macOS `aria2` GUIs break when connecting to remote servers behind **HTTPS r
 
 ### First-Class Remote HTTPS / WSS & Security
 - **Zero-dependency native networking:** Built purely on Apple `URLSession` and `URLSessionWebSocketTask` (no third-party networking frameworks).
-- **Auto (WSS → HTTPS) transport:** Uses WebSocket push notifications when available and transparently falls back to HTTPS JSON-RPC when a reverse proxy blocks WebSocket upgrades.
-- **Safe passphrase handling:** `--rpc-secret` is sent strictly inside JSON-RPC `params` (`token:<secret>`), never left exposed in URLs — full support for special characters (`@`, `/`, `:`, `%`, `#`, spaces).
+- **Auto (WSS → HTTPS) transport with recovery:** Uses WebSocket push notifications when available, transparently falls back to HTTPS JSON-RPC when a reverse proxy blocks WebSocket upgrades, never replays mutating RPCs ambiguously, and automatically recovers WebSocket on read-only checks after transient drops.
+- **Safe passphrase & redirect protection:** `--rpc-secret` is sent strictly inside JSON-RPC `params` (`token:<secret>`), never left exposed in URLs — full support for special characters (`@`, `/`, `:`, `%`, `#`, spaces). HTTP redirects on RPC endpoints are blocked, and TLS verification failures never downgrade credentials to plaintext HTTP.
 - **Reverse Proxy Auth & Custom Headers:** Independently configure HTTP Basic, Bearer Token, or custom headers (e.g. `CF-Access-Client-Id` / `CF-Access-Client-Secret`).
 - **Per-Server TLS Policy:** Choose System Trust, Leaf Certificate SHA-256 Pinning, or opt-in LAN Self-Signed certificates.
-- **Zero Keychain prompts on open-source builds:** Uses a Hybrid Credential Store — macOS Keychain for Developer ID / certificate-signed builds, and an owner-only `0600` private credentials file (`credentials.json`, separated from `servers.json`) for ad-hoc open-source builds.
+- **Zero Keychain prompts on open-source builds:** Uses a Hybrid Credential Store — macOS Keychain for Developer ID / certificate-signed builds, and an atomic owner-only `0600` private credentials file (`credentials.json`, separated from `servers.json`) for ad-hoc open-source builds.
 
 ### Thoughtful Native macOS Experience
 - **Two View Modes (`⌘\`):**
-  - **Minimal Mode (default):** Compact window showing quick URL/magnet input, drag-and-drop zone, and active downloads only.
-  - **Full Review Mode:** Translucent monochrome sidebar, live download/upload hero sparkline, virtualized `NSTableView`-backed download list (smooth even with hundreds of items), and collapsible Inspector (`⌥⌘I`) with piece bitfield map, selective torrent file checkboxes, peers, and per-task options.
+  - **Minimal Mode (default):** Compact floating window showing quick URL/magnet input, drag-and-drop zone, and active downloads only.
+  - **Full Review Mode:** Translucent monochrome sidebar with concurrent multi-server status (0ms switching), live download/upload hero sparkline, virtualized `NSTableView`-backed multi-select download list (`⌘-click`, `⇧-click`, `⇧⌘A`), and collapsible Inspector (`⌥⌘I`) with piece bitfield map, hierarchical torrent file tree, mirror URI editor, peers, and per-task options.
   - Both modes independently remember your last resized window dimensions.
-- **Menu Bar Background Mode:** By default, closing the main window (`⌘W`) hides the Dock icon and keeps Aria2Flow running quietly in the menu bar with live speed, quick-paste URL input, and one-click pause/resume. Configurable in **Settings → General**.
-- **One-Click Failed Cleanup:** Clear all failed/removed entries in one click, with an optional **Also delete files** toggle that removes local partial downloads and `.aria2` control files.
-- **Remote-to-Local Path Mapping:** Map remote NAS paths (e.g. `/mnt/media/downloads`) to local mounted SMB/NFS volumes (`/Volumes/Media/downloads`) so **Reveal in Finder** works for remote servers too.
+- **Menu Bar Background Mode & Dock Badge:** By default, closing the main window (`⌘W`) hides the Dock icon and keeps Aria2Flow running quietly in the menu bar with live aggregate speed, active count, quick-paste URL input, and one-click pause/resume. Optional Launch at Login, Start Hidden in Menu Bar, and live Dock speed badge in **Settings → General**.
+- **One-Click Failed Cleanup:** Clear all failed/removed entries in one click, with an optional **Also delete files** toggle that safely moves local partial downloads and `.aria2` control files to Trash (or unlinks on shares without Trash) while blocking symlinks and directories.
+- **Remote-to-Local Path Mapping:** Map remote NAS paths (including remote root `/` or subdirectories like `/mnt/media/downloads`) to local mounted SMB/NFS volumes (`/Volumes/Media/downloads`) so **Reveal in Finder** and file cleanup work seamlessly for remote servers too.
+- **Activity & RPC Log (`⌥⌘L`):** Inspect redacted RPC activity, local `aria2c.log`, and `aria2.conf` directly in-app.
 - **Bilingual UI:** Full **English** and **简体中文** localization, switchable in one click.
 
 ### Local `aria2c` & Auto-Updates
-- **Optional Managed Local Daemon:** Automatically discovers Homebrew `aria2c` (`/opt/homebrew/bin/aria2c` or `/usr/local/bin/aria2c`) with session persistence and one-click start/stop.
-- **Auto-Updates:** Integrated **Sparkle 2** updater and **Homebrew Cask** definition ([`Packaging/Homebrew/aria2flow.rb`](Packaging/Homebrew/aria2flow.rb)).
+- **Optional Managed Local Daemon:** Automatically discovers Homebrew `aria2c` (`/opt/homebrew/bin/aria2c` or `/usr/local/bin/aria2c`) or a custom binary path with session persistence and one-click start/stop.
+- **Auto-Updates & Homebrew Tap:** Integrated **Sparkle 2** updater and official Homebrew Tap ([`natelindev/homebrew-tap`](https://github.com/natelindev/homebrew-tap), definition mirrored in [`Packaging/Homebrew/aria2flow.rb`](Packaging/Homebrew/aria2flow.rb)).
 
 ---
 
 ## Installation
 
-### Option 1: Download Release (Universal — Apple Silicon & Intel)
-Download the latest Universal `.dmg` / `.app` from [**GitHub Releases**](https://github.com/natelindev/Aria2Flow/releases), drag **Aria2Flow.app** into `/Applications`, and launch.
-
-> **Note for unsigned open-source builds:** On first launch, right-click **Aria2Flow.app** → **Open** (or run `xattr -dr com.apple.quarantine /Applications/Aria2Flow.app`).
-
-### Option 2: Homebrew Cask
+### Option 1: Homebrew Cask (Recommended)
 ```bash
-# Once published to tap / Homebrew Cask:
+brew tap natelindev/tap
 brew install --cask aria2flow
 ```
+
+Or install directly in one command:
+```bash
+brew install --cask natelindev/tap/aria2flow
+```
+
+To upgrade later:
+```bash
+brew upgrade --cask aria2flow
+```
+
+### Option 2: Download Release (Universal — Apple Silicon & Intel)
+Download the latest Universal `.zip` (`Aria2Flow-0.1.0.zip`) from [**GitHub Releases**](https://github.com/natelindev/Aria2Flow/releases/latest), unzip it, move **Aria2Flow.app** into `/Applications`, and launch.
+
+> **Note for unsigned open-source builds:** On first launch, right-click **Aria2Flow.app** → **Open** (or run `xattr -dr com.apple.quarantine /Applications/Aria2Flow.app`).
 
 ### Option 3: Build from Source
 Requirements: **macOS 14+** and **Xcode / Swift 6**.
@@ -146,7 +160,7 @@ open dist/Aria2Flow.app
    - `https://aria2.example.com/jsonrpc`
    - `wss://aria2.example.com/jsonrpc`
    - `https://token:your-secret@aria2.example.com/jsonrpc` *(secret is automatically extracted and stripped from the URL)*
-   - `192.168.1.50:6800`
+   - `http://192.168.1.50:6800` *(use an explicit `http://` scheme for plain-HTTP LAN servers with a secret; schemeless remote addresses with credentials default to HTTPS)*
 3. Enter your **RPC Secret / Passphrase** (if not pasted inline) and click **Detect & Save**.
 4. Need Cloudflare Access, Basic Auth, TLS pinning, or NAS-to-SMB path mapping? Switch to the **Manual** tab at the top right.
 
@@ -160,7 +174,10 @@ open dist/Aria2Flow.app
 | `⇧⌘N` | Add Server |
 | `⌘\` | Toggle Minimal / Full Review Mode |
 | `⌥⌘I` | Toggle Inspector Panel |
+| `⌥⌘L` | Activity & RPC Log |
 | `⌘P` | Pause / Resume Selected Download(s) |
+| `⌘⌫` | Remove Selected Download(s) |
+| `⇧⌘A` | Select All Downloads in Current View |
 | `⌘R` | Refresh Now |
 | `⌘0` | Show Main Window |
 | `⌘,` | Open Settings |
@@ -170,9 +187,9 @@ open dist/Aria2Flow.app
 
 ## Architecture
 
-- [`Sources/Aria2Core`](Sources/Aria2Core) — Pure Swift 6 library with zero UI dependencies (`Aria2Client`, `AutoAria2Transport`, `HTTPJSONRPCTransport`, `WebSocketJSONRPCTransport`, `RPCURLBuilder`, `TLSSessionDelegate`, `HybridSecretStore`, `LocalAria2Manager`, `LocalFileCleaner`, `TrackerListFetcher`).
-- [`Sources/Aria2Flow`](Sources/Aria2Flow) — Native macOS SwiftUI application (`AppStore`, `MinimalView`, `ContentView`, `DownloadListView`, `InspectorView`, `ServerEditorSheet`, `SettingsView`, `MenuBarView`, `WindowModeConfigurator`, Sparkle 2 integration).
-- [`Tests/Aria2CoreTests`](Tests/Aria2CoreTests) — Swift Testing unit test suite covering URL normalization, HTTPS + special-character passphrases, proxy auth headers, WSS→HTTPS fallback, bitfield decoding, magnet metadata visibility, path mapping, local file cleanup, and secret isolation.
+- [`Sources/Aria2Core`](Sources/Aria2Core) — Pure Swift 6 library with zero UI dependencies (`Aria2Client`, `AutoAria2Transport`, `HTTPJSONRPCTransport`, `WebSocketJSONRPCTransport`, `RPCURLBuilder`, `TLSSessionDelegate`, `HybridSecretStore`, `LocalAria2Manager`, `LocalFileCleaner`, `FileTreeBuilder`, `RPCActivityLogger`, `TaskTimestampTracker`, `TrackerListFetcher`).
+- [`Sources/Aria2Flow`](Sources/Aria2Flow) — Native macOS SwiftUI application (`AppStore`, `MinimalView`, `ContentView`, `DownloadListView`, `InspectorView`, `ServerEditorSheet`, `SettingsView`, `MenuBarView`, `ActivityLogSheet`, `WindowModeConfigurator`, `DropPayloadLoader`, Sparkle 2 integration).
+- [`Tests/Aria2CoreTests`](Tests/Aria2CoreTests) — 35 Swift Testing unit tests across 7 suites covering URL normalization, HTTPS + special-character passphrases, proxy auth headers, redirect blocking, TLS pin rejection accounting, WSS↔HTTPS fallback & mutation safety, cancellation handling, bitfield decoding, torrent file tree grouping, magnet metadata visibility, NAS mount mapping & descriptor-safe cleanup, and secret isolation/rollback.
 
 ---
 
