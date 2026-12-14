@@ -144,4 +144,25 @@ struct ParityFeaturesTests {
             .array([.string("https://mirror.example.com/file.iso")]),
         ])
     }
+
+    @Test("TaskTimestampTracker preserves first-seen order and persists across instances")
+    func timestampTrackerPersistence() {
+        let suiteName = "aria2flow.test.timestamps.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let t1 = Date(timeIntervalSince1970: 1_700_000_060)
+
+        let tracker1 = TaskTimestampTracker(persistenceKey: "ts", defaults: defaults, maxEntries: 50)
+        tracker1.recordSeen(gids: ["older-gid"], now: t0)
+        tracker1.recordSeen(gids: ["newer-gid", "older-gid"], now: t1)
+
+        #expect(tracker1.timestamp(for: "newer-gid") > tracker1.timestamp(for: "older-gid"))
+
+        // Re-instantiate against same UserDefaults and confirm persisted timestamps survive restart
+        let tracker2 = TaskTimestampTracker(persistenceKey: "ts", defaults: defaults, maxEntries: 50)
+        #expect(tracker2.timestamp(for: "newer-gid") > tracker2.timestamp(for: "older-gid"))
+        #expect(tracker2.timestamp(for: "older-gid") == t0.timeIntervalSince1970)
+    }
 }

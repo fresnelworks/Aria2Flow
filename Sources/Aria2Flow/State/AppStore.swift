@@ -2,6 +2,7 @@ import AppKit
 import Aria2Core
 import Foundation
 import Observation
+import ServiceManagement
 
 enum DownloadFilter: String, CaseIterable, Identifiable, Hashable {
     case all
@@ -35,6 +36,7 @@ enum DownloadFilter: String, CaseIterable, Identifiable, Hashable {
 
 enum DownloadSortOrder: String, CaseIterable, Identifiable {
     case defaultOrder
+    case dateAdded
     case name
     case progress
     case speed
@@ -45,6 +47,7 @@ enum DownloadSortOrder: String, CaseIterable, Identifiable {
     func title(zh: Bool) -> String {
         switch self {
         case .defaultOrder: return tr(zh, "Default", "默认")
+        case .dateAdded: return tr(zh, "Date Added", "添加时间")
         case .name: return tr(zh, "Name", "名称")
         case .progress: return tr(zh, "Progress", "进度")
         case .speed: return tr(zh, "Speed", "速度")
@@ -117,6 +120,12 @@ final class AppStore {
     }
     var enableNotifications: Bool {
         didSet { UserDefaults.standard.set(enableNotifications, forKey: "aria2flow.notifications") }
+    }
+    var notifyOnDownloadStart: Bool {
+        didSet { UserDefaults.standard.set(notifyOnDownloadStart, forKey: "aria2flow.notifyOnDownloadStart") }
+    }
+    var startHiddenInMenuBar: Bool {
+        didSet { UserDefaults.standard.set(startHiddenInMenuBar, forKey: "aria2flow.startHiddenInMenuBar") }
     }
     var autoStartLocalDaemon: Bool {
         didSet { UserDefaults.standard.set(autoStartLocalDaemon, forKey: "aria2flow.autoStartLocal") }
@@ -192,21 +201,26 @@ final class AppStore {
     let repository: ProfileRepository
     let localDaemon: LocalAria2Manager
     let updater: UpdaterService
+    let timestampTracker: TaskTimestampTracker
 
     private var client: Aria2Client?
     private var pollTask: Task<Void, Never>?
     private var hasBootstrapped: Bool = false
+    private var hasCompletedInitialSnapshot: Bool = false
+    private var knownTaskGIDs: Set<String> = []
     private var knownActiveGIDs: Set<String> = []
     private var bannerDismissTask: Task<Void, Never>?
 
     init(
         repository: ProfileRepository = .defaultRepository(),
         localDaemon: LocalAria2Manager = LocalAria2Manager(),
-        updater: UpdaterService = UpdaterService()
+        updater: UpdaterService = UpdaterService(),
+        timestampTracker: TaskTimestampTracker = TaskTimestampTracker()
     ) {
         self.repository = repository
         self.localDaemon = localDaemon
         self.updater = updater
+        self.timestampTracker = timestampTracker
 
         let savedLang = UserDefaults.standard.string(forKey: "aria2flow.language") ?? "system"
         self.language = AppLanguage(rawValue: savedLang) ?? .system
@@ -222,6 +236,12 @@ final class AppStore {
         } else {
             self.enableNotifications = UserDefaults.standard.bool(forKey: "aria2flow.notifications")
         }
+        if UserDefaults.standard.object(forKey: "aria2flow.notifyOnDownloadStart") == nil {
+            self.notifyOnDownloadStart = true
+        } else {
+            self.notifyOnDownloadStart = UserDefaults.standard.bool(forKey: "aria2flow.notifyOnDownloadStart")
+        }
+        self.startHiddenInMenuBar = UserDefaults.standard.bool(forKey: "aria2flow.startHiddenInMenuBar")
 
         self.autoStartLocalDaemon = UserDefaults.standard.bool(forKey: "aria2flow.autoStartLocal")
         self.autoStopLocalDaemonOnQuit = UserDefaults.standard.bool(forKey: "aria2flow.autoStopLocalOnQuit")
@@ -292,6 +312,15 @@ final class AppStore {
         switch sortOrder {
         case .defaultOrder:
             return sortAscending ? Array(bySearch.reversed()) : bySearch
+        case .dateAdded:
+            return bySearch.sorted {
+                let lhs = timestampTracker.timestamp(for: $0.gid)
+                let rhs = timestampTracker.timestamp(for: $1.gid)
+                if lhs == rhs {
+                    return $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
+                }
+                return sortAscending ? (lhs < rhs) : (lhs > rhs)
+            }
         case .name:
             return bySearch.sorted {
                 let cmp = $0.displayName.localizedStandardCompare($1.displayName)
@@ -372,6 +401,8 @@ final class AppStore {
         globalStat = GlobalStat()
         globalSpeedHistory.removeAll()
         taskSpeedHistory.removeAll()
+        hasCompletedInitialSnapshot = false
+        knownTaskGIDs.removeAll()
         knownActiveGIDs.removeAll()
         Task {
             await connect(to: id)
@@ -443,16 +474,30 @@ final class AppStore {
     }
 
     private func applySnapshot(_ snapshot: Aria2Snapshot) {
-        // Detect newly completed downloads for native macOS notifications
-        if enableNotifications {
-            for task in snapshot.tasks where task.status == .complete && knownActiveGIDs.contains(task.gid) {
-                NotificationService.shared.notifyDownloadCompleted(
-                    name: task.displayName,
-                    sizeText: ByteFormatting.bytes(task.totalLength),
-                    zh: isZH
-                )
+        timestampTracker.recordSeen(gids: snapshot.tasks.map(\.gid), now: snapshot.fetchedAt)
+
+        // Detect newly started & newly completed downloads (including tasks added externally via browser extensions)
+        if hasCompletedInitialSnapshot {
+            if notifyOnDownloadStart {
+                for task in snapshot.tasks where task.status == .active && !knownTaskGIDs.contains(task.gid) {
+                    NotificationService.shared.notifyDownloadStarted(
+                        name: task.displayName,
+                        zh: isZH
+                    )
+                }
+            }
+            if enableNotifications {
+                for task in snapshot.tasks where task.status == .complete && knownActiveGIDs.contains(task.gid) {
+                    NotificationService.shared.notifyDownloadCompleted(
+                        name: task.displayName,
+                        sizeText: ByteFormatting.bytes(task.totalLength),
+                        zh: isZH
+                    )
+                }
             }
         }
+        hasCompletedInitialSnapshot = true
+        knownTaskGIDs = Set(snapshot.tasks.map(\.gid))
         knownActiveGIDs = Set(snapshot.tasks.filter { $0.status == .active }.map(\.gid))
 
         self.tasks = snapshot.tasks
@@ -933,6 +978,28 @@ final class AppStore {
         showBanner(tr(isZH, "Copied to clipboard", "已复制到剪贴板"))
     }
 
+    func isLaunchAtLoginEnabled() -> Bool {
+        SMAppService.mainApp.status == .enabled
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) -> Bool {
+        guard Bundle.main.bundleURL.pathExtension == "app" else {
+            showBanner(tr(isZH, "Launch at Login requires the packaged Aria2Flow.app bundle.", "开机启动需要在打包后的 Aria2Flow.app 中启用。"), isError: true)
+            return false
+        }
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            return isLaunchAtLoginEnabled()
+        } catch {
+            showBanner(error.localizedDescription, isError: true)
+            return isLaunchAtLoginEnabled()
+        }
+    }
+
     func handleExternalURLs(_ urls: [URL]) {
         var webLinks: [String] = []
         var files: [URL] = []
@@ -949,8 +1016,14 @@ final class AppStore {
         }
 
         if !webLinks.isEmpty || !files.isEmpty {
-            pendingDroppedURIs = webLinks
-            pendingDroppedFiles = files
+            var existingURIs = Set(pendingDroppedURIs)
+            for uri in webLinks where existingURIs.insert(uri).inserted {
+                pendingDroppedURIs.append(uri)
+            }
+            var existingFiles = Set(pendingDroppedFiles)
+            for file in files where existingFiles.insert(file).inserted {
+                pendingDroppedFiles.append(file)
+            }
             showAddDownloadSheet = true
         }
     }

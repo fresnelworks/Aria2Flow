@@ -303,6 +303,31 @@ struct InspectorView: View {
                     .foregroundStyle(.secondary)
             }
         } else {
+            if files.count > 1 && !task.status.isStopped {
+                HStack(spacing: 8) {
+                    Text(tr(store.isZH, "\(selectedFileIndices.count) of \(files.count) selected", "已选 \(selectedFileIndices.count) / \(files.count) 个文件"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(tr(store.isZH, "All", "全选")) {
+                        selectedFileIndices = Set(files.map(\.index))
+                        fileSelectionDirty = true
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(FlowPalette.accent)
+
+                    Button(tr(store.isZH, "None", "全不选")) {
+                        selectedFileIndices.removeAll()
+                        fileSelectionDirty = true
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 4)
+            }
+
             if fileSelectionDirty {
                 HStack {
                     Text(tr(store.isZH, "Unsaved file selection", "文件选择尚未应用"))

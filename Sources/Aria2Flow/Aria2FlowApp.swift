@@ -16,6 +16,11 @@ final class Aria2FlowAppDelegate: NSObject, NSApplicationDelegate {
     var onOpenExternalURLs: (([URL]) -> Void)?
     weak var mainWindow: NSWindow?
     private var isTerminating = false
+    private var hasHandledInitialLaunchHide = false
+
+    private var startHiddenInMenuBar: Bool {
+        UserDefaults.standard.bool(forKey: "aria2flow.startHiddenInMenuBar")
+    }
 
     private var keepRunningInMenuBar: Bool {
         if let provider = keepRunningInMenuBarProvider {
@@ -37,6 +42,18 @@ final class Aria2FlowAppDelegate: NSObject, NSApplicationDelegate {
 
     func registerMainWindow(_ window: NSWindow) {
         mainWindow = window
+        if !hasHandledInitialLaunchHide {
+            hasHandledInitialLaunchHide = true
+            if startHiddenInMenuBar && keepRunningInMenuBar {
+                window.alphaValue = 0
+                DispatchQueue.main.async {
+                    window.close()
+                    window.alphaValue = 1
+                    NSApp.setActivationPolicy(.accessory)
+                }
+                return
+            }
+        }
         if NSApp.activationPolicy() != .regular {
             NSApp.setActivationPolicy(.regular)
         }
@@ -285,8 +302,16 @@ struct Aria2FlowApp: App {
         } label: {
             HStack(spacing: 4) {
                 Image(nsImage: MenuBarFlowIcon.templateImage)
+                let activeCount = store.globalStat.numActive
                 if store.globalStat.downloadSpeed > 0 {
-                    Text(ByteFormatting.compactSpeed(store.globalStat.downloadSpeed))
+                    Text(
+                        activeCount > 1
+                            ? "\(activeCount) · \(ByteFormatting.compactSpeed(store.globalStat.downloadSpeed))"
+                            : ByteFormatting.compactSpeed(store.globalStat.downloadSpeed)
+                    )
+                    .monospacedDigit()
+                } else if activeCount > 0 {
+                    Text("\(activeCount)")
                         .monospacedDigit()
                 }
             }

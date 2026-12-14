@@ -129,18 +129,13 @@ struct AddDownloadSheet: View {
         .frame(width: 540, height: 470)
         .onAppear {
             downloadDir = store.selectedProfile.defaultDownloadDir
-            if !store.pendingDroppedURIs.isEmpty {
-                urlsText = store.pendingDroppedURIs.joined(separator: "\n")
-                store.pendingDroppedURIs.removeAll()
-            } else if urlsText.isEmpty,
-                      let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                      ["http://", "https://", "ftp://", "sftp://", "magnet:?"].contains(where: { clip.lowercased().hasPrefix($0) }) {
-                urlsText = clip
-            }
-            if !store.pendingDroppedFiles.isEmpty {
-                selectedFiles = store.pendingDroppedFiles
-                store.pendingDroppedFiles.removeAll()
-            }
+            consumePendingDrops(allowClipboardFallback: true)
+        }
+        .onChange(of: store.pendingDroppedURIs) { _, _ in
+            consumePendingDrops(allowClipboardFallback: false)
+        }
+        .onChange(of: store.pendingDroppedFiles) { _, _ in
+            consumePendingDrops(allowClipboardFallback: false)
         }
         .fileImporter(
             isPresented: $showFileImporter,
@@ -162,6 +157,29 @@ struct AddDownloadSheet: View {
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
+    }
+
+    private func consumePendingDrops(allowClipboardFallback: Bool) {
+        if !store.pendingDroppedURIs.isEmpty {
+            var merged = parsedURIs
+            var seen = Set(merged)
+            for uri in store.pendingDroppedURIs where seen.insert(uri).inserted {
+                merged.append(uri)
+            }
+            urlsText = merged.joined(separator: "\n")
+            store.pendingDroppedURIs.removeAll()
+        } else if allowClipboardFallback && urlsText.isEmpty,
+                  let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  ["http://", "https://", "ftp://", "sftp://", "magnet:?"].contains(where: { clip.lowercased().hasPrefix($0) }) {
+            urlsText = clip
+        }
+        if !store.pendingDroppedFiles.isEmpty {
+            var seen = Set(selectedFiles)
+            for file in store.pendingDroppedFiles where seen.insert(file).inserted {
+                selectedFiles.append(file)
+            }
+            store.pendingDroppedFiles.removeAll()
+        }
     }
 
     private func submit() {

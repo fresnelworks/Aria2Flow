@@ -33,6 +33,7 @@ struct SettingsView: View {
 private struct GeneralSettingsTab: View {
     @Bindable var store: AppStore
     @State private var isDefaultMagnet: Bool = false
+    @State private var launchAtLogin: Bool = false
 
     var body: some View {
         Form {
@@ -60,8 +61,22 @@ private struct GeneralSettingsTab: View {
                     isOn: $store.keepRunningInMenuBar
                 )
                 Toggle(
+                    tr(store.isZH, "Start silently in menu bar (hide main window on launch)", "启动时隐藏主窗口，仅在菜单栏运行"),
+                    isOn: $store.startHiddenInMenuBar
+                )
+                .disabled(!store.keepRunningInMenuBar)
+                Toggle(
                     tr(store.isZH, "Show live download speed on Dock icon", "在程序坞图标上显示实时下载速度"),
                     isOn: $store.showDockIconSpeed
+                )
+                Toggle(
+                    tr(store.isZH, "Launch Aria2Flow at login", "登录 macOS 时自动启动"),
+                    isOn: Binding(
+                        get: { launchAtLogin },
+                        set: { newValue in
+                            launchAtLogin = store.setLaunchAtLogin(newValue)
+                        }
+                    )
                 )
             } header: {
                 Text(tr(store.isZH, "Window & Menu Bar", "窗口与菜单栏"))
@@ -76,6 +91,7 @@ private struct GeneralSettingsTab: View {
             }
 
             Section(tr(store.isZH, "System & Notifications", "系统集成与通知")) {
+                Toggle(tr(store.isZH, "Notify when new downloads start", "新任务开始下载时发送通知"), isOn: $store.notifyOnDownloadStart)
                 Toggle(tr(store.isZH, "Notify when downloads complete", "下载完成时发送系统通知"), isOn: $store.enableNotifications)
 
                 LabeledContent(tr(store.isZH, "Magnet Links (magnet:)", "磁力链接（magnet:）")) {
@@ -115,6 +131,7 @@ private struct GeneralSettingsTab: View {
         .formStyle(.grouped)
         .onAppear {
             isDefaultMagnet = store.isDefaultMagnetHandler()
+            launchAtLogin = store.isLaunchAtLoginEnabled()
         }
     }
 }

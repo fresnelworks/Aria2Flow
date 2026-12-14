@@ -343,39 +343,9 @@ struct MinimalView: View {
     }
 
     private func handleDrop(providers: [NSItemProvider]) -> Bool {
-        var matched = false
-        for provider in providers {
-            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-                matched = true
-                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                    guard let data = item as? Data,
-                          let url = URL(dataRepresentation: data, relativeTo: nil) else { return }
-                    Task { @MainActor in store.handleExternalURLs([url]) }
-                }
-            } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-                matched = true
-                provider.loadItem(forTypeIdentifier: UTType.url.identifier, options: nil) { item, _ in
-                    if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
-                        Task { @MainActor in store.handleExternalURLs([url]) }
-                    } else if let url = item as? URL {
-                        Task { @MainActor in store.handleExternalURLs([url]) }
-                    }
-                }
-            } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
-                matched = true
-                provider.loadItem(forTypeIdentifier: UTType.plainText.identifier, options: nil) { item, _ in
-                    if let text = item as? String {
-                        let urls = text.components(separatedBy: .newlines)
-                            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                            .compactMap { URL(string: $0) }
-                        if !urls.isEmpty {
-                            Task { @MainActor in store.handleExternalURLs(urls) }
-                        }
-                    }
-                }
-            }
+        DropPayloadLoader.load(providers: providers) { urls in
+            store.handleExternalURLs(urls)
         }
-        return matched
     }
 }
 
