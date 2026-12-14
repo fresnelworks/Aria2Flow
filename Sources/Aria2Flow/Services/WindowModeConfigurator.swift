@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Coordinates smooth native NSWindow sizing and chrome between Minimal (compact borderless-titlebar utility) and Full Review modes.
+/// Coordinates smooth native NSWindow sizing and titlebar setup between Minimal and Full Review modes.
 struct WindowModeConfigurator: NSViewRepresentable {
     let mode: AppViewMode
 
@@ -45,21 +45,15 @@ struct WindowModeConfigurator: NSViewRepresentable {
             let isModeChange = (lastMode != mode)
             lastMode = mode
 
-            if mode == .minimal {
-                window.titleVisibility = .hidden
-                window.titlebarAppearsTransparent = true
-                window.styleMask.insert(.fullSizeContentView)
-                window.toolbar?.isVisible = false
-                window.isMovableByWindowBackground = true
-                window.minSize = NSSize(width: 340, height: 220)
-            } else {
-                window.titleVisibility = .visible
-                window.titlebarAppearsTransparent = false
-                window.toolbar?.isVisible = true
-                window.toolbarStyle = .unified
-                window.isMovableByWindowBackground = false
-                window.minSize = NSSize(width: 840, height: 520)
-            }
+            // Consistent hidden-titlebar chrome across both modes avoids AppKit toolbar/NSSplitViewItem coordinate bugs.
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.styleMask.insert(.fullSizeContentView)
+            window.toolbar?.isVisible = false
+            window.isMovableByWindowBackground = (mode == .minimal)
+            window.minSize = mode == .minimal
+                ? NSSize(width: 340, height: 220)
+                : NSSize(width: 840, height: 520)
 
             guard isModeChange else { return }
 

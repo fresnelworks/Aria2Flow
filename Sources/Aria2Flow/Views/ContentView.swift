@@ -4,6 +4,7 @@ import SwiftUI
 
 struct ContentView: View {
     @Bindable var store: AppStore
+    @State private var showSidebar: Bool = true
 
     var body: some View {
         ZStack {
@@ -24,163 +25,218 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - Minimal Mode Shell (Default — zero native toolbar chrome)
+    // MARK: - Minimal Mode Shell (Default)
 
     private var minimalShell: some View {
         MinimalView(store: store)
     }
 
-    // MARK: - Full Review Mode Shell
+    // MARK: - Full Review Mode Shell (Pure SwiftUI layout — exact 1:1 mouse hit-testing)
 
     private var fullReviewShell: some View {
-        NavigationSplitView {
-            SidebarView(store: store)
-        } detail: {
-            ZStack(alignment: .bottom) {
+        HStack(spacing: 0) {
+            if showSidebar {
                 VStack(spacing: 0) {
-                    throughputHeroHeader
-                    Divider().opacity(0.5)
-
-                    DownloadListView(store: store)
-
-                    Divider().opacity(0.5)
-                    statusBar
-                }
-
-                if let banner = store.bannerMessage {
-                    FloatingToastView(
-                        message: banner,
-                        isError: store.bannerIsError,
-                        onDismiss: {
-                            withAnimation(FlowMotion.snappy) {
-                                store.bannerMessage = nil
+                    // Integrated sidebar titlebar row alongside traffic lights
+                    HStack {
+                        Spacer().frame(width: 68)
+                        Spacer()
+                        QuietIconButton(
+                            systemImage: "sidebar.leading",
+                            helpText: tr(store.isZH, "Hide Sidebar", "隐藏侧边栏")
+                        ) {
+                            withAnimation(FlowMotion.smooth) {
+                                showSidebar = false
                             }
                         }
-                    )
-                    .padding(.bottom, 42)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-            }
-            .animation(FlowMotion.snappy, value: store.bannerMessage)
-            .inspector(isPresented: $store.showInspector) {
-                InspectorView(store: store)
-            }
-        }
-        .navigationTitle(store.selectedProfile.name)
-        .searchable(text: $store.searchQuery, prompt: tr(store.isZH, "Filter downloads…", "筛选下载任务…"))
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    store.showAddDownloadSheet = true
-                } label: {
-                    Label(tr(store.isZH, "Add", "添加"), systemImage: "plus")
-                }
-                .help(tr(store.isZH, "Add URL, Magnet, or Torrent (⌘N)", "添加链接、磁力链或种子 (⌘N)"))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.top, 9)
+                    .padding(.bottom, 7)
 
-                Button {
-                    Task { await store.togglePauseSelected() }
-                } label: {
-                    let willResume = !store.selectedTasks.isEmpty
-                        && !store.selectedTasks.contains(where: { $0.status == .active || $0.status == .waiting })
-                    Label(
-                        willResume ? tr(store.isZH, "Resume", "继续") : tr(store.isZH, "Pause", "暂停"),
-                        systemImage: willResume ? "play" : "pause"
-                    )
+                    SidebarView(store: store)
                 }
-                .disabled(store.selectedTasks.isEmpty)
-                .help(tr(store.isZH, "Pause / Resume Selected (⌘P)", "暂停 / 继续选中项 (⌘P)"))
+                .frame(width: 224)
+                .background(.ultraThinMaterial)
+                .transition(.move(edge: .leading).combined(with: .opacity))
 
-                Button {
-                    Task { await store.removeTasks(store.selectedTasks) }
-                } label: {
-                    Label(tr(store.isZH, "Remove", "移除"), systemImage: "trash")
-                }
-                .disabled(store.selectedTasks.isEmpty)
-                .help(tr(store.isZH, "Remove Selected", "移除选中项"))
+                Divider().opacity(0.6)
             }
 
-            ToolbarItemGroup(placement: .automatic) {
-                modeToggleButton
+            // Main detail column
+            VStack(spacing: 0) {
+                fullTopBar
+                Divider().opacity(0.55)
 
-                Menu {
-                    Button(tr(store.isZH, "Pause All", "全部暂停")) {
-                        Task { await store.pauseAll() }
-                    }
-                    Button(tr(store.isZH, "Resume All", "全部继续")) {
-                        Task { await store.resumeAll() }
-                    }
-                    Divider()
-                    Button(tr(store.isZH, "Clear Completed / Stopped", "清理已完成与已停止")) {
-                        Task { await store.purgeStopped() }
-                    }
-                    Divider()
-                    Button(tr(store.isZH, "Refresh Now", "立即刷新")) {
-                        Task { await store.refreshNow() }
-                    }
-                } label: {
-                    Label(tr(store.isZH, "More", "更多"), systemImage: "ellipsis.circle")
-                }
+                ZStack(alignment: .bottom) {
+                    HStack(spacing: 0) {
+                        VStack(spacing: 0) {
+                            throughputHeroHeader
+                            Divider().opacity(0.45)
 
-                Button {
-                    withAnimation(FlowMotion.smooth) {
-                        store.showInspector.toggle()
-                    }
-                } label: {
-                    Label(tr(store.isZH, "Inspector", "检查器"), systemImage: "sidebar.trailing")
-                }
-                .help(tr(store.isZH, "Toggle Inspector (⌘⌥I)", "切换检查器 (⌘⌥I)"))
-            }
-        }
-    }
+                            DownloadListView(store: store)
 
-    // MARK: - Shared Controls
+                            Divider().opacity(0.45)
+                            statusBar
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-    private var modeToggleButton: some View {
-        Button {
-            withAnimation(FlowMotion.smooth) {
-                store.viewMode = store.viewMode == .minimal ? .full : .minimal
-            }
-        } label: {
-            Label(
-                store.viewMode == .minimal
-                    ? tr(store.isZH, "Full View", "完整视图")
-                    : tr(store.isZH, "Minimal", "极简视图"),
-                systemImage: store.viewMode == .minimal ? "rectangle.split.3x1" : "rectangle"
-            )
-        }
-        .help(tr(store.isZH, "Switch Minimal / Full Review Mode (⌘\\)", "切换极简 / 完整模式 (⌘\\)"))
-    }
-
-    private var serverMenuPill: some View {
-        Menu {
-            ForEach(store.profiles) { profile in
-                Button {
-                    store.selectServer(profile.id)
-                } label: {
-                    HStack {
-                        Text(profile.name)
-                        if profile.id == store.selectedServerID {
-                            Image(systemName: "checkmark")
+                        if store.showInspector {
+                            Divider().opacity(0.55)
+                            InspectorView(store: store)
+                                .background(.ultraThinMaterial.opacity(0.7))
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
                         }
                     }
+
+                    if let banner = store.bannerMessage {
+                        FloatingToastView(
+                            message: banner,
+                            isError: store.bannerIsError,
+                            onDismiss: {
+                                withAnimation(FlowMotion.snappy) {
+                                    store.bannerMessage = nil
+                                }
+                            }
+                        )
+                        .padding(.bottom, 42)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .animation(FlowMotion.snappy, value: store.bannerMessage)
+                .animation(FlowMotion.smooth, value: store.showInspector)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .ignoresSafeArea(.container, edges: .top)
+    }
+
+    // MARK: - Integrated Full Mode Top Bar
+
+    private var fullTopBar: some View {
+        HStack(spacing: 6) {
+            if !showSidebar {
+                Spacer().frame(width: 68)
+                QuietIconButton(
+                    systemImage: "sidebar.leading",
+                    helpText: tr(store.isZH, "Show Sidebar", "显示侧边栏")
+                ) {
+                    withAnimation(FlowMotion.smooth) {
+                        showSidebar = true
+                    }
                 }
             }
-            Divider()
-            Button(tr(store.isZH, "Edit Current Server…", "编辑当前服务器…")) {
-                store.openEditServerEditor(store.selectedProfile)
+
+            QuietIconButton(
+                systemImage: "plus",
+                helpText: tr(store.isZH, "Add Download (⌘N)", "添加下载 (⌘N)")
+            ) {
+                store.showAddDownloadSheet = true
             }
-            Button(tr(store.isZH, "Add Server…", "添加服务器…")) {
-                store.openNewServerEditor()
+
+            let willResume = !store.selectedTasks.isEmpty
+                && !store.selectedTasks.contains(where: { $0.status == .active || $0.status == .waiting })
+            QuietIconButton(
+                systemImage: willResume ? "play" : "pause",
+                helpText: tr(store.isZH, "Pause / Resume Selected (⌘P)", "暂停 / 继续选中项 (⌘P)")
+            ) {
+                Task { await store.togglePauseSelected() }
             }
-        } label: {
+            .disabled(store.selectedTasks.isEmpty)
+            .opacity(store.selectedTasks.isEmpty ? 0.35 : 1.0)
+
+            QuietIconButton(
+                systemImage: "trash",
+                helpText: tr(store.isZH, "Remove Selected", "移除选中项"),
+                roleColor: FlowPalette.danger
+            ) {
+                Task { await store.removeTasks(store.selectedTasks) }
+            }
+            .disabled(store.selectedTasks.isEmpty)
+            .opacity(store.selectedTasks.isEmpty ? 0.35 : 1.0)
+
+            Divider().frame(height: 16).opacity(0.4).padding(.horizontal, 4)
+
+            QuietIconButton(
+                systemImage: "rectangle",
+                helpText: tr(store.isZH, "Switch to Minimal Mode (⌘\\)", "切换极简模式 (⌘\\)")
+            ) {
+                withAnimation(FlowMotion.smooth) {
+                    store.viewMode = .minimal
+                }
+            }
+
+            Menu {
+                Button(tr(store.isZH, "Pause All", "全部暂停")) {
+                    Task { await store.pauseAll() }
+                }
+                Button(tr(store.isZH, "Resume All", "全部继续")) {
+                    Task { await store.resumeAll() }
+                }
+                Divider()
+                Button(tr(store.isZH, "Clear Completed / Stopped", "清理已完成与已停止")) {
+                    Task { await store.purgeStopped() }
+                }
+                Divider()
+                Button(tr(store.isZH, "Refresh Now", "立即刷新")) {
+                    Task { await store.refreshNow() }
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .tint(.secondary)
+            .help(tr(store.isZH, "More Actions", "更多操作"))
+
+            QuietIconButton(
+                systemImage: "sidebar.trailing",
+                helpText: tr(store.isZH, "Toggle Inspector (⌘⌥I)", "切换检查器 (⌘⌥I)")
+            ) {
+                withAnimation(FlowMotion.smooth) {
+                    store.showInspector.toggle()
+                }
+            }
+
+            Spacer(minLength: 12)
+
+            // Crisp inline search capsule
             HStack(spacing: 6) {
-                Circle()
-                    .fill(statusDotColor)
-                    .frame(width: 6.5, height: 6.5)
-                Text(store.selectedProfile.name)
-                    .font(.system(size: 12, weight: .medium))
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.tertiary)
+                TextField(tr(store.isZH, "Filter downloads…", "筛选下载任务…"), text: $store.searchQuery)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                if !store.searchQuery.isEmpty {
+                    Button {
+                        store.searchQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .frame(width: 220)
+            .background(FlowPalette.subtleFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(FlowPalette.hairline, lineWidth: 0.65)
+            )
         }
+        .padding(.horizontal, 14)
+        .padding(.top, 9)
+        .padding(.bottom, 8)
+        .background(.bar.opacity(0.65))
     }
 
     // MARK: - Full Mode Live Throughput Hero Strip
@@ -297,8 +353,8 @@ struct ContentView: View {
             }
         }
         .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .background(.bar.opacity(0.65))
+        .padding(.vertical, 10)
+        .background(.bar.opacity(0.5))
     }
 
     // MARK: - Quiet Bottom Status Bar

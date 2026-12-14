@@ -79,7 +79,7 @@ struct SidebarView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 12)
         }
-        .frame(minWidth: 205, idealWidth: 225, maxWidth: 265)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func sectionHeader(_ text: String) -> some View {
