@@ -47,6 +47,30 @@ func continuousSquircle(in rect: CGRect, cornerFraction: CGFloat = 0.2237) -> CG
     return path
 }
 
+/// Builds a mathematically smooth, zero-wobble S-wave path from two exact tangent circular arcs.
+func smoothFlowWave(center: CGPoint, radius r: CGFloat, halfSpanDegrees: CGFloat = 52) -> CGPath {
+    let rad = halfSpanDegrees * .pi / 180.0
+    // Tangent meeting angle at inflection point = 90° - halfSpan
+    // Left arc center sits below-left of inflection; right arc center sits symmetrically above-right.
+    let dx = r * cos((90 - halfSpanDegrees) * .pi / 180.0)
+    let dy = r * sin((90 - halfSpanDegrees) * .pi / 180.0)
+
+    let leftCenter = CGPoint(x: center.x - dx, y: center.y - dy)
+    let rightCenter = CGPoint(x: center.x + dx, y: center.y + dy)
+
+    let leftStart = (.pi / 2) + rad
+    let leftEnd = (.pi / 2) - rad
+    let rightStart = (3 * .pi / 2) - rad
+    let rightEnd = (3 * .pi / 2) + rad
+
+    let path = CGMutablePath()
+    // Left crest (clockwise in CG y-up space: from leftStart down to leftEnd)
+    path.addArc(center: leftCenter, radius: r, startAngle: leftStart, endAngle: leftEnd, clockwise: true)
+    // Right trough (counter-clockwise in CG y-up space: from rightStart to rightEnd)
+    path.addArc(center: rightCenter, radius: r, startAngle: rightStart, endAngle: rightEnd, clockwise: false)
+    return path
+}
+
 func renderIcon(size px: Int) -> Data? {
     let w = CGFloat(px)
     guard let rep = NSBitmapImageRep(
@@ -70,15 +94,15 @@ func renderIcon(size px: Int) -> Data? {
     cg.setShouldAntialias(true)
     cg.setAllowsAntialiasing(true)
 
-    // Exact macOS HIG icon safe canvas: 824x824 squircle inside 1024x1024
+    // Apple HIG macOS squircle canvas (824x824 inside 1024x1024)
     let margin = w * (100.0 / 1024.0)
     let body = CGRect(x: margin, y: margin, width: w - margin * 2, height: w - margin * 2)
     let squircle = continuousSquircle(in: body)
 
-    // Single refined matte color: deep Swiss cobalt (#165DFF)
-    let baseColor = NSColor(srgbRed: 0.086, green: 0.365, blue: 1.0, alpha: 1.0).cgColor
+    // Refined single matte color: deep Swiss cobalt (#155EEF)
+    let baseColor = NSColor(srgbRed: 0.082, green: 0.369, blue: 0.937, alpha: 1.0).cgColor
 
-    // 1. Subtle macOS drop shadow + solid single-color fill
+    // 1. Subtle Apple drop shadow + pure single-color squircle
     cg.saveGState()
     cg.setShadow(
         offset: CGSize(width: 0, height: -w * (10.0 / 1024.0)),
@@ -90,11 +114,15 @@ func renderIcon(size px: Int) -> Data? {
     cg.fillPath()
     cg.restoreGState()
 
-    // 2. Simple, iconic centered pure-white geometric downward arrow mark
+    // 2. Centered pure-white geometric Dual-Wave Flow emblem (exact circular-arc tangents)
+    let s = body.width
     let cx = body.midX
     let cy = body.midY
-    let s = body.width
-    let strokeW = s * 0.095
+
+    let arcRadius = s * 0.21
+    let strokeW = s * 0.086
+    let verticalOffset = s * 0.105
+    let staggerX = s * 0.028
 
     cg.saveGState()
     cg.setStrokeColor(NSColor.white.cgColor)
@@ -102,29 +130,24 @@ func renderIcon(size px: Int) -> Data? {
     cg.setLineCap(.round)
     cg.setLineJoin(.round)
 
-    // Vertical shaft
-    let topY = cy + s * 0.215
-    let tipY = cy - s * 0.145
-    cg.beginPath()
-    cg.move(to: CGPoint(x: cx, y: topY))
-    cg.addLine(to: CGPoint(x: cx, y: tipY))
+    // Upper flow stream (shifted slightly left-up for dynamic forward flow)
+    let upper = smoothFlowWave(
+        center: CGPoint(x: cx - staggerX, y: cy + verticalOffset),
+        radius: arcRadius,
+        halfSpanDegrees: 44
+    )
+    cg.addPath(upper)
     cg.strokePath()
 
-    // Clean 90-degree chevron head
-    let arm = s * 0.175
-    cg.beginPath()
-    cg.move(to: CGPoint(x: cx - arm, y: tipY + arm))
-    cg.addLine(to: CGPoint(x: cx, y: tipY))
-    cg.addLine(to: CGPoint(x: cx + arm, y: tipY + arm))
+    // Lower parallel flow stream (shifted slightly right-down)
+    let lower = smoothFlowWave(
+        center: CGPoint(x: cx + staggerX, y: cy - verticalOffset),
+        radius: arcRadius,
+        halfSpanDegrees: 44
+    )
+    cg.addPath(lower)
     cg.strokePath()
 
-    // Minimalist horizontal anchor bar underneath
-    let barY = cy - s * 0.265
-    let barHalf = s * 0.195
-    cg.beginPath()
-    cg.move(to: CGPoint(x: cx - barHalf, y: barY))
-    cg.addLine(to: CGPoint(x: cx + barHalf, y: barY))
-    cg.strokePath()
     cg.restoreGState()
 
     return rep.representation(using: .png, properties: [:])
