@@ -30,12 +30,17 @@ struct SidebarView: View {
                     HStack {
                         sectionHeader(tr(store.isZH, "SERVERS", "服务器"))
                         Spacer()
-                        QuietIconButton(
-                            systemImage: "plus",
-                            helpText: tr(store.isZH, "Add Server (⌘⇧N)", "添加服务器 (⌘⇧N)")
-                        ) {
+                        Button {
                             store.openNewServerEditor()
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .help(tr(store.isZH, "Add Server (⌘⇧N)", "添加服务器 (⌘⇧N)"))
                     }
                     .padding(.trailing, 2)
 
@@ -199,35 +204,52 @@ private struct SidebarServerRow: View {
     let onConfigure: () -> Void
 
     @State private var isHovered = false
+    @State private var isConfigHovered = false
     private let rowShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
 
     var body: some View {
-        HStack(spacing: 8) {
-            PulseDot(color: dotColor, isPulsing: isPulsing, size: 6.5)
+        HStack(spacing: 4) {
+            Button(action: onSelect) {
+                HStack(spacing: 8) {
+                    PulseDot(color: dotColor, isPulsing: isPulsing, size: 6.5)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name)
-                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
-                    .foregroundStyle(isSelected ? .primary : .secondary)
-                    .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(name)
+                            .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                            .foregroundStyle(isSelected ? .primary : .secondary)
+                            .lineLimit(1)
 
-                Text(subtitle)
-                    .font(.system(size: 10.5).monospacedDigit())
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
+                        Text(subtitle)
+                            .font(.system(size: 10.5).monospacedDigit())
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-
-            Spacer(minLength: 4)
+            .buttonStyle(.plain)
 
             if isSelected || isHovered {
                 Button(action: onConfigure) {
                     Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 22)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(isConfigHovered ? .primary : .secondary)
+                        .frame(width: 24, height: 24)
+                        .background(
+                            isConfigHovered ? Color.primary.opacity(0.10) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        )
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .onHover { hovering in
+                    withAnimation(.easeOut(duration: 0.10)) {
+                        isConfigHovered = hovering
+                    }
+                }
                 .help(configureHelp)
             }
         }
@@ -239,7 +261,6 @@ private struct SidebarServerRow: View {
             in: rowShape
         )
         .contentShape(rowShape)
-        .onTapGesture(perform: onSelect)
         .onHover { hovering in
             withAnimation(.easeOut(duration: 0.12)) {
                 isHovered = hovering

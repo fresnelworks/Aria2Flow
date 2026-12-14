@@ -6,7 +6,7 @@ struct ContentView: View {
     @Bindable var store: AppStore
 
     var body: some View {
-        Group {
+        ZStack {
             if store.viewMode == .minimal {
                 minimalShell
                     .transition(.opacity)
