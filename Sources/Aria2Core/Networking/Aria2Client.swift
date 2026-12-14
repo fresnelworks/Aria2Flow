@@ -65,14 +65,71 @@ public actor Aria2Client {
         let kind = await transport.activeTransportKind
         let fellBack = await transport.fellBackFromWebSocket
         let reason = await transport.fallbackReason
+        let globalOpts = try? await getGlobalOption()
+        let detectedDir = globalOpts?["dir"]
+        let resolvedURL = kind.isWebSocket ? endpoints.webSocketURL.absoluteString : endpoints.httpURL.absoluteString
         return ConnectionDiagnostics(
             version: ver.version,
             enabledFeatures: ver.enabledFeatures,
             transport: kind,
             latencyMs: elapsedMs,
             fellBackFromWebSocket: fellBack,
-            webSocketFallbackReason: reason
+            webSocketFallbackReason: reason,
+            detectedDownloadDir: detectedDir,
+            resolvedRPCURL: resolvedURL
         )
+    }
+
+    /// Probes a user-entered address automatically:
+    /// - If a scheme (`https://`, `wss://`, `http://`, `ws://`) is given, probes via Auto (WSS → HTTPS / WS → HTTP).
+    /// - If no scheme is given (e.g. `aria2.example.com` or `192.168.1.50:6800`), tries HTTPS first, then HTTP.
+    public static func autoDetect(
+        rawAddress: String,
+        baseProfile: ServerProfile,
+        secrets: ServerSecrets,
+        sessionConfiguration: URLSessionConfiguration = .ephemeral
+    ) async throws -> ConnectionDiagnostics {
+        let trimmed = rawAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw Aria2Error.invalidURL("Server address cannot be empty.")
+        }
+
+        let candidates: [String]
+        if trimmed.contains("://") {
+            candidates = [trimmed]
+        } else {
+            let hasExplicitPort = trimmed.split(separator: "/").first?.contains(":") == true
+            if hasExplicitPort {
+                candidates = ["https://" + trimmed, "http://" + trimmed]
+            } else {
+                candidates = ["https://" + trimmed, "http://" + trimmed + ":6800"]
+            }
+        }
+
+        var lastError: Error = Aria2Error.invalidURL(trimmed)
+        for urlCandidate in candidates {
+            var probeProfile = baseProfile
+            probeProfile.rpcURLString = urlCandidate
+            probeProfile.transport = .auto
+            let client = try Aria2Client(
+                config: ResolvedServerConfig(profile: probeProfile, secrets: secrets),
+                sessionConfiguration: sessionConfiguration
+            )
+            defer {
+                Task { await client.close() }
+            }
+            do {
+                return try await client.testConnection()
+            } catch let err as Aria2Error {
+                // Stop immediately if server actually answered with auth or RPC error
+                if case .unauthorizedSecret = err { throw err }
+                if case .httpError(let code, _) = err, code == 401 || code == 403 { throw err }
+                lastError = err
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
     }
 
     // MARK: - Snapshots & Lists

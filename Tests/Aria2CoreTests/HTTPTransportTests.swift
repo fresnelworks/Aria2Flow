@@ -78,12 +78,16 @@ struct HTTPTransportTests {
             #expect(request.value(forHTTPHeaderField: "CF-Access-Client-Secret") == "sec-456")
 
             let body = try JSONDecoder().decode(JSONValue.self, from: readBody(request))
-            #expect(body["method"]?.stringValue == "aria2.getVersion")
+            let method = body["method"]?.stringValue ?? ""
+            #expect(method == "aria2.getVersion" || method == "aria2.getGlobalOption")
             #expect(body["params"]?.arrayValue?.first?.stringValue == "token:\(specialSecret)")
 
-            let respJSON = """
-            {"id":"1","jsonrpc":"2.0","result":{"version":"1.37.0","enabledFeatures":["BitTorrent","HTTPS"]}}
-            """
+            let respJSON: String
+            if method == "aria2.getGlobalOption" {
+                respJSON = #"{"id":"2","jsonrpc":"2.0","result":{"dir":"/mnt/pool1/media/aria2"}}"#
+            } else {
+                respJSON = #"{"id":"1","jsonrpc":"2.0","result":{"version":"1.37.0","enabledFeatures":["BitTorrent","HTTPS"]}}"#
+            }
             let resp = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
             return (resp, Data(respJSON.utf8))
         }
@@ -96,6 +100,7 @@ struct HTTPTransportTests {
         #expect(diag.version == "1.37.0")
         #expect(diag.transport == .https)
         #expect(diag.enabledFeatures.contains("HTTPS"))
+        #expect(diag.detectedDownloadDir == "/mnt/pool1/media/aria2")
         await client.close()
     }
 

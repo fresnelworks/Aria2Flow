@@ -115,7 +115,7 @@ struct DownloadListView: View {
                 Button {
                     store.openNewServerEditor()
                 } label: {
-                    Label(tr(store.isZH, "Add Remote HTTPS Server", "添加远程 HTTPS 服务器"), systemImage: "lock.shield")
+                    Label(tr(store.isZH, "Add Server", "添加服务器"), systemImage: "plus")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 16)

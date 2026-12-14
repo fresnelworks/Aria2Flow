@@ -22,6 +22,8 @@ public struct ConnectionDiagnostics: Sendable, Equatable {
     public let latencyMs: Int
     public let fellBackFromWebSocket: Bool
     public let webSocketFallbackReason: String?
+    public let detectedDownloadDir: String?
+    public let resolvedRPCURL: String?
 
     public init(
         version: String,
@@ -29,7 +31,9 @@ public struct ConnectionDiagnostics: Sendable, Equatable {
         transport: ActiveTransportKind,
         latencyMs: Int,
         fellBackFromWebSocket: Bool = false,
-        webSocketFallbackReason: String? = nil
+        webSocketFallbackReason: String? = nil,
+        detectedDownloadDir: String? = nil,
+        resolvedRPCURL: String? = nil
     ) {
         self.version = version
         self.enabledFeatures = enabledFeatures
@@ -37,6 +41,8 @@ public struct ConnectionDiagnostics: Sendable, Equatable {
         self.latencyMs = latencyMs
         self.fellBackFromWebSocket = fellBackFromWebSocket
         self.webSocketFallbackReason = webSocketFallbackReason
+        self.detectedDownloadDir = detectedDownloadDir
+        self.resolvedRPCURL = resolvedRPCURL
     }
 }
 

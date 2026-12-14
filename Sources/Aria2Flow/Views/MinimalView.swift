@@ -261,7 +261,7 @@ struct MinimalView: View {
                 Button {
                     store.openNewServerEditor()
                 } label: {
-                    Text(tr(store.isZH, "Add HTTPS Server", "添加 HTTPS 服务器"))
+                    Text(tr(store.isZH, "Add Server", "添加服务器"))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 9)

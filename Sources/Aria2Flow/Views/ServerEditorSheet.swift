@@ -1,10 +1,26 @@
 import Aria2Core
 import SwiftUI
 
+private enum ServerConfigMode: String, CaseIterable, Identifiable {
+    case autoDetect
+    case manual
+
+    var id: String { rawValue }
+
+    func title(zh: Bool) -> String {
+        switch self {
+        case .autoDetect: return tr(zh, "Auto Detect", "自动检测")
+        case .manual: return tr(zh, "Manual", "手动配置")
+        }
+    }
+}
+
 struct ServerEditorSheet: View {
     @Bindable var store: AppStore
     let context: ServerEditorContext
     @Environment(\.dismiss) private var dismiss
+
+    @State private var configMode: ServerConfigMode = .autoDetect
 
     @State private var name: String = ""
     @State private var rpcURLString: String = ""
@@ -29,196 +45,371 @@ struct ServerEditorSheet: View {
     @State private var isTesting: Bool = false
     @State private var testStatusText: String?
     @State private var testSucceeded: Bool = false
+    @State private var lastDiagnostics: ConnectionDiagnostics?
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
+            // Header + Auto Detect / Manual switcher
+            HStack(spacing: 12) {
                 Text(context.isNew
-                     ? tr(store.isZH, "Add Aria2 Server", "添加 Aria2 服务器")
+                     ? tr(store.isZH, "Add Server", "添加服务器")
                      : tr(store.isZH, "Edit Server", "编辑服务器"))
                     .font(.headline)
+
                 Spacer()
+
+                SlidingPillControl(
+                    items: ServerConfigMode.allCases,
+                    selection: $configMode,
+                    title: { $0.title(zh: store.isZH) }
+                )
+                .frame(width: 210)
             }
-            .padding()
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
 
-            Divider()
+            Divider().opacity(0.6)
 
-            Form {
-                Section(tr(store.isZH, "Connection", "连接设置")) {
-                    TextField(tr(store.isZH, "Name", "名称"), text: $name, prompt: Text("Home NAS"))
-                    TextField(tr(store.isZH, "RPC URL", "RPC 地址"), text: $rpcURLString, prompt: Text("https://aria2.example.com/jsonrpc"))
-                        .font(.body.monospaced())
+            if configMode == .autoDetect {
+                autoDetectForm
+            } else {
+                manualForm
+            }
 
-                    Picker(tr(store.isZH, "Transport", "传输协议"), selection: $transport) {
-                        ForEach(TransportPreference.allCases, id: \.self) { pref in
-                            Text(store.isZH ? pref.labelZH : pref.labelEN).tag(pref)
-                        }
-                    }
-                    .pickerStyle(.segmented)
+            Divider().opacity(0.6)
 
-                    HStack {
-                        if revealSecret {
-                            TextField(tr(store.isZH, "RPC Secret (Passphrase)", "RPC 密钥 / 密码"), text: $rpcSecret)
-                                .font(.body.monospaced())
-                        } else {
-                            SecureField(tr(store.isZH, "RPC Secret (Passphrase)", "RPC 密钥 / 密码"), text: $rpcSecret)
-                        }
-                        Button {
-                            revealSecret.toggle()
-                        } label: {
-                            Image(systemName: revealSecret ? "eye.slash" : "eye")
-                        }
-                        .buttonStyle(.borderless)
-                    }
+            footerBar
+        }
+        .frame(
+            width: configMode == .autoDetect ? 500 : 580,
+            height: configMode == .autoDetect ? 360 : 600
+        )
+        .animation(FlowMotion.smooth, value: configMode)
+        .onAppear {
+            loadInitialState()
+        }
+    }
 
-                    Text(tr(store.isZH, "Stored securely in macOS Keychain and sent in JSON-RPC params (special characters fully supported).", "密钥安全保存在 macOS 钥匙串中，并通过 JSON-RPC 参数传递（完整支持特殊字符）。"))
-                        .font(.caption)
+    // MARK: - Auto Detect Mode (Default)
+
+    private var autoDetectForm: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(tr(store.isZH, "Server Address", "服务器地址"))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
+
+                    TextField(
+                        tr(store.isZH, "https://aria2.example.com/jsonrpc, wss://…, or host:6800", "https://aria2.example.com/jsonrpc、wss://… 或 host:6800"),
+                        text: $rpcURLString
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12.5).monospaced())
+                    .onChange(of: rpcURLString) { _, newValue in
+                        applySmartExtraction(from: newValue)
+                    }
                 }
 
-                Section(tr(store.isZH, "Reverse Proxy Authentication (Optional)", "反向代理认证（可选）")) {
-                    Picker(tr(store.isZH, "Proxy Auth", "代理认证方式"), selection: $proxyAuthKind) {
-                        Text(tr(store.isZH, "None", "无")).tag(ProxyAuthKind.none)
-                        Text("HTTP Basic Auth").tag(ProxyAuthKind.basic)
-                        Text("Bearer Token").tag(ProxyAuthKind.bearer)
-                        Text(tr(store.isZH, "Custom Headers", "自定义请求头")).tag(ProxyAuthKind.customHeaders)
-                    }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(tr(store.isZH, "RPC Secret / Passphrase (Optional)", "RPC 密钥 / 密码（可选）"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
 
-                    if proxyAuthKind == .basic {
-                        TextField(tr(store.isZH, "Username", "用户名"), text: $proxyUsername)
-                        SecureField(tr(store.isZH, "Password", "密码"), text: $proxyPasswordOrToken)
-                    } else if proxyAuthKind == .bearer {
-                        SecureField(tr(store.isZH, "Bearer Token", "Bearer 令牌"), text: $proxyPasswordOrToken)
-                    } else if proxyAuthKind == .customHeaders {
-                        ForEach($customHeaders) { $header in
-                            HStack(spacing: 6) {
-                                TextField("Header Name", text: $header.name)
-                                    .font(.caption.monospaced())
-                                TextField("Value", text: $header.value)
-                                    .font(.caption.monospaced())
-                                Button {
-                                    customHeaders.removeAll { $0.id == header.id }
-                                } label: {
-                                    Image(systemName: "minus.circle.fill")
-                                        .foregroundStyle(.red)
-                                }
-                                .buttonStyle(.borderless)
+                    HStack(spacing: 6) {
+                        if revealSecret {
+                            TextField(tr(store.isZH, "Leave empty if server has no secret", "如未设置密钥可留空"), text: $rpcSecret)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12.5).monospaced())
+                        } else {
+                            SecureField(tr(store.isZH, "Leave empty if server has no secret", "如未设置密钥可留空"), text: $rpcSecret)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        QuietIconButton(
+                            systemImage: revealSecret ? "eye.slash" : "eye",
+                            helpText: tr(store.isZH, "Show / Hide Secret", "显示 / 隐藏密钥")
+                        ) {
+                            revealSecret.toggle()
+                        }
+                    }
+                }
+
+                // Live auto-detected parameters preview card
+                FlowCard(padding: 11) {
+                    HStack {
+                        Text(tr(store.isZH, "AUTO-DETECTED PARAMETERS", "自动识别的参数"))
+                            .font(.system(size: 10, weight: .semibold))
+                            .tracking(0.6)
+                            .foregroundStyle(.tertiary)
+                        Spacer()
+                        Button(tr(store.isZH, "Customize in Manual…", "手动调整…")) {
+                            withAnimation(FlowMotion.smooth) {
+                                configMode = .manual
                             }
                         }
-                        Button {
-                            customHeaders.append(HTTPHeaderPair(name: "CF-Access-Client-Id", value: ""))
-                        } label: {
-                            Label(tr(store.isZH, "Add Header", "添加请求头"), systemImage: "plus")
-                        }
+                        .buttonStyle(.link)
                         .font(.caption)
                     }
-                }
 
-                Section(tr(store.isZH, "TLS & Download Paths", "TLS 证书与路径映射")) {
-                    Picker(tr(store.isZH, "TLS Certificate", "TLS 证书策略"), selection: $tlsMode) {
-                        Text(tr(store.isZH, "System Trust (Recommended)", "系统默认信任（推荐）")).tag("systemTrust")
-                        Text(tr(store.isZH, "Pin Leaf Cert SHA-256", "固定证书 SHA-256 指纹")).tag("pinnedSHA256")
-                        Text(tr(store.isZH, "Allow Self-Signed (LAN only)", "允许自签名证书（仅局域网）")).tag("allowSelfSigned")
-                    }
-
-                    if tlsMode == "pinnedSHA256" {
-                        TextField("SHA-256 Fingerprint", text: $pinnedFingerprint, prompt: Text("ab:cd:ef:..."))
-                            .font(.caption.monospaced())
-                    }
-
-                    TextField(tr(store.isZH, "Default Server Download Dir", "服务器默认下载目录"), text: $defaultDownloadDir, prompt: Text("/mnt/pool1/media/aria2"))
-                    TextField(tr(store.isZH, "Local Mount Path (for Finder)", "本地挂载路径（用于在访达中打开）"), text: $localMountPath, prompt: Text("/Volumes/Media/aria2"))
-
-                    HStack {
-                        Stepper(
-                            tr(store.isZH, "Refresh: \(String(format: "%.1fs", refreshIntervalSeconds))", "刷新间隔：\(String(format: "%.1f秒", refreshIntervalSeconds))"),
-                            value: $refreshIntervalSeconds,
-                            in: 0.5...10.0,
-                            step: 0.5
+                    let parsed = RPCURLBuilder.parseSmartInput(rpcURLString)
+                    detectedRow(
+                        tr(store.isZH, "Name", "名称"),
+                        name.isEmpty ? (parsed?.suggestedName ?? "—") : name
+                    )
+                    detectedRow(
+                        tr(store.isZH, "Endpoint", "接口地址"),
+                        lastDiagnostics?.resolvedRPCURL ?? parsed?.cleanRPCURL ?? "—"
+                    )
+                    detectedRow(
+                        tr(store.isZH, "Transport", "传输协议"),
+                        lastDiagnostics.map { "\($0.transport.rawValue) (verified)" }
+                            ?? tr(store.isZH, "Auto (WSS → HTTPS / WS → HTTP)", "自动探测 (WSS → HTTPS / WS → HTTP)")
+                    )
+                    if proxyAuthKind != .none {
+                        detectedRow(
+                            tr(store.isZH, "Proxy Auth", "代理认证"),
+                            proxyAuthKind == .basic ? "Basic (\(proxyUsername))" : proxyAuthKind.rawValue
                         )
-                        Spacer()
-                        Toggle(tr(store.isZH, "Hide BT metadata rows", "隐藏磁力元数据行"), isOn: $hideMetadata)
+                    }
+                    if !defaultDownloadDir.isEmpty {
+                        detectedRow(tr(store.isZH, "Download Dir", "下载目录"), defaultDownloadDir)
                     }
                 }
             }
-            .formStyle(.grouped)
+            .padding(18)
+        }
+    }
 
-            Divider()
+    private func detectedRow(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(label)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .frame(width: 82, alignment: .leading)
+            Text(value)
+                .font(.system(size: 11.5).monospaced())
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer()
+        }
+    }
 
-            VStack(spacing: 8) {
-                if let testStatusText {
-                    HStack(spacing: 6) {
-                        Image(systemName: testSucceeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        Text(testStatusText)
-                            .font(.caption)
-                            .lineLimit(2)
-                        Spacer()
+    // MARK: - Manual Mode (Full Power-User Form)
+
+    private var manualForm: some View {
+        Form {
+            Section(tr(store.isZH, "Connection", "连接设置")) {
+                TextField(tr(store.isZH, "Name", "名称"), text: $name, prompt: Text("Home NAS"))
+                TextField(tr(store.isZH, "RPC URL", "RPC 地址"), text: $rpcURLString, prompt: Text("https://aria2.example.com/jsonrpc"))
+                    .font(.body.monospaced())
+
+                Picker(tr(store.isZH, "Transport", "传输协议"), selection: $transport) {
+                    ForEach(TransportPreference.allCases, id: \.self) { pref in
+                        Text(store.isZH ? pref.labelZH : pref.labelEN).tag(pref)
                     }
-                    .foregroundStyle(testSucceeded ? .green : .red)
                 }
+                .pickerStyle(.segmented)
 
                 HStack {
+                    if revealSecret {
+                        TextField(tr(store.isZH, "RPC Secret (Passphrase)", "RPC 密钥 / 密码"), text: $rpcSecret)
+                            .font(.body.monospaced())
+                    } else {
+                        SecureField(tr(store.isZH, "RPC Secret (Passphrase)", "RPC 密钥 / 密码"), text: $rpcSecret)
+                    }
                     Button {
-                        runConnectionTest()
+                        revealSecret.toggle()
                     } label: {
-                        if isTesting {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text(tr(store.isZH, "Test Connection", "测试连接"))
+                        Image(systemName: revealSecret ? "eye.slash" : "eye")
+                    }
+                    .buttonStyle(.borderless)
+                }
+
+                Text(tr(store.isZH, "Stored securely in macOS Keychain and sent in JSON-RPC params (special characters fully supported).", "密钥安全保存在 macOS 钥匙串中，并通过 JSON-RPC 参数传递（完整支持特殊字符）。"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section(tr(store.isZH, "Reverse Proxy Authentication (Optional)", "反向代理认证（可选）")) {
+                Picker(tr(store.isZH, "Proxy Auth", "代理认证方式"), selection: $proxyAuthKind) {
+                    Text(tr(store.isZH, "None", "无")).tag(ProxyAuthKind.none)
+                    Text("HTTP Basic Auth").tag(ProxyAuthKind.basic)
+                    Text("Bearer Token").tag(ProxyAuthKind.bearer)
+                    Text(tr(store.isZH, "Custom Headers", "自定义请求头")).tag(ProxyAuthKind.customHeaders)
+                }
+
+                if proxyAuthKind == .basic {
+                    TextField(tr(store.isZH, "Username", "用户名"), text: $proxyUsername)
+                    SecureField(tr(store.isZH, "Password", "密码"), text: $proxyPasswordOrToken)
+                } else if proxyAuthKind == .bearer {
+                    SecureField(tr(store.isZH, "Bearer Token", "Bearer 令牌"), text: $proxyPasswordOrToken)
+                } else if proxyAuthKind == .customHeaders {
+                    ForEach($customHeaders) { $header in
+                        HStack(spacing: 6) {
+                            TextField("Header Name", text: $header.name)
+                                .font(.caption.monospaced())
+                            TextField("Value", text: $header.value)
+                                .font(.caption.monospaced())
+                            Button {
+                                customHeaders.removeAll { $0.id == header.id }
+                            } label: {
+                                Image(systemName: "minus.circle.fill")
+                                    .foregroundStyle(FlowPalette.danger)
+                            }
+                            .buttonStyle(.borderless)
                         }
                     }
-                    .disabled(isTesting || rpcURLString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                    Spacer()
-
-                    Button(tr(store.isZH, "Cancel", "取消")) {
-                        dismiss()
+                    Button {
+                        customHeaders.append(HTTPHeaderPair(name: "CF-Access-Client-Id", value: ""))
+                    } label: {
+                        Label(tr(store.isZH, "Add Header", "添加请求头"), systemImage: "plus")
                     }
-                    .keyboardShortcut(.cancelAction)
+                    .font(.caption)
+                }
+            }
 
-                    Button(tr(store.isZH, "Save", "保存")) {
+            Section(tr(store.isZH, "TLS & Download Paths", "TLS 证书与路径映射")) {
+                Picker(tr(store.isZH, "TLS Certificate", "TLS 证书策略"), selection: $tlsMode) {
+                    Text(tr(store.isZH, "System Trust (Recommended)", "系统默认信任（推荐）")).tag("systemTrust")
+                    Text(tr(store.isZH, "Pin Leaf Cert SHA-256", "固定证书 SHA-256 指纹")).tag("pinnedSHA256")
+                    Text(tr(store.isZH, "Allow Self-Signed (LAN only)", "允许自签名证书（仅局域网）")).tag("allowSelfSigned")
+                }
+
+                if tlsMode == "pinnedSHA256" {
+                    TextField("SHA-256 Fingerprint", text: $pinnedFingerprint, prompt: Text("ab:cd:ef:..."))
+                        .font(.caption.monospaced())
+                }
+
+                TextField(tr(store.isZH, "Default Server Download Dir", "服务器默认下载目录"), text: $defaultDownloadDir, prompt: Text("/mnt/pool1/media/aria2"))
+                TextField(tr(store.isZH, "Local Mount Path (for Finder)", "本地挂载路径（用于在访达中打开）"), text: $localMountPath, prompt: Text("/Volumes/Media/aria2"))
+
+                HStack {
+                    Stepper(
+                        tr(store.isZH, "Refresh: \(String(format: "%.1fs", refreshIntervalSeconds))", "刷新间隔：\(String(format: "%.1f秒", refreshIntervalSeconds))"),
+                        value: $refreshIntervalSeconds,
+                        in: 0.5...10.0,
+                        step: 0.5
+                    )
+                    Spacer()
+                    Toggle(tr(store.isZH, "Hide BT metadata rows", "隐藏磁力元数据行"), isOn: $hideMetadata)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    // MARK: - Footer
+
+    private var footerBar: some View {
+        VStack(spacing: 8) {
+            if let testStatusText {
+                HStack(spacing: 6) {
+                    Image(systemName: testSucceeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    Text(testStatusText)
+                        .font(.caption)
+                        .lineLimit(2)
+                    Spacer()
+                }
+                .foregroundStyle(testSucceeded ? FlowPalette.success : FlowPalette.danger)
+            }
+
+            HStack {
+                Button {
+                    runDetectionOrTest(saveOnSuccess: false)
+                } label: {
+                    if isTesting {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text(configMode == .autoDetect
+                             ? tr(store.isZH, "Detect & Test", "检测并测试")
+                             : tr(store.isZH, "Test Connection", "测试连接"))
+                    }
+                }
+                .disabled(isTesting || rpcURLString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                Spacer()
+
+                Button(tr(store.isZH, "Cancel", "取消")) {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button {
+                    if configMode == .autoDetect && lastDiagnostics == nil {
+                        runDetectionOrTest(saveOnSuccess: true)
+                    } else {
                         let (profile, secrets) = buildDraft()
                         store.saveServer(profile, secrets: secrets)
                         dismiss()
                     }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(rpcURLString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                } label: {
+                    Text(configMode == .autoDetect && lastDiagnostics == nil
+                         ? tr(store.isZH, "Detect & Save", "检测并保存")
+                         : tr(store.isZH, "Save", "保存"))
                 }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(isTesting || rpcURLString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .padding()
         }
-        .frame(width: 580, height: 600)
-        .onAppear {
-            let p = context.profile
-            let s = context.secrets
-            name = p.name
-            rpcURLString = p.rpcURLString
-            transport = p.transport
-            rpcSecret = s.rpcSecret
-            proxyAuthKind = p.proxyAuthKind
-            proxyUsername = p.proxyUsername
-            proxyPasswordOrToken = s.proxyPasswordOrToken
-            customHeaders = s.customHeaders
-            switch p.tlsPolicy {
-            case .systemTrust:
-                tlsMode = "systemTrust"
-            case .allowSelfSigned:
-                tlsMode = "allowSelfSigned"
-            case .pinnedSHA256(let fp):
-                tlsMode = "pinnedSHA256"
-                pinnedFingerprint = fp
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+    }
+
+    // MARK: - Helpers
+
+    private func loadInitialState() {
+        let p = context.profile
+        let s = context.secrets
+        name = p.name
+        rpcURLString = p.rpcURLString
+        transport = p.transport
+        rpcSecret = s.rpcSecret
+        proxyAuthKind = p.proxyAuthKind
+        proxyUsername = p.proxyUsername
+        proxyPasswordOrToken = s.proxyPasswordOrToken
+        customHeaders = s.customHeaders
+        switch p.tlsPolicy {
+        case .systemTrust:
+            tlsMode = "systemTrust"
+        case .allowSelfSigned:
+            tlsMode = "allowSelfSigned"
+        case .pinnedSHA256(let fp):
+            tlsMode = "pinnedSHA256"
+            pinnedFingerprint = fp
+        }
+        defaultDownloadDir = p.defaultDownloadDir
+        localMountPath = p.localMountPath
+        isLocalManaged = p.isLocalManaged
+        refreshIntervalSeconds = p.refreshIntervalSeconds
+        timeoutSeconds = p.timeoutSeconds
+        hideMetadata = p.hideMetadata
+
+        // Default to Auto Detect for new servers (or simple profiles); Manual if editing advanced proxy/TLS settings
+        let hasAdvancedConfig = !context.isNew && (p.proxyAuthKind != .none || p.tlsPolicy != .systemTrust || !p.localMountPath.isEmpty)
+        configMode = hasAdvancedConfig ? .manual : .autoDetect
+    }
+
+    private func applySmartExtraction(from raw: String) {
+        lastDiagnostics = nil
+        testStatusText = nil
+        guard let parsed = RPCURLBuilder.parseSmartInput(raw) else { return }
+
+        if let secret = parsed.extractedRPCSecret, rpcSecret.isEmpty {
+            rpcSecret = secret
+            rpcURLString = parsed.cleanRPCURL
+        } else if let user = parsed.extractedBasicUsername, proxyAuthKind == .none {
+            proxyAuthKind = .basic
+            proxyUsername = user
+            if let pass = parsed.extractedBasicPassword {
+                proxyPasswordOrToken = pass
             }
-            defaultDownloadDir = p.defaultDownloadDir
-            localMountPath = p.localMountPath
-            isLocalManaged = p.isLocalManaged
-            refreshIntervalSeconds = p.refreshIntervalSeconds
-            timeoutSeconds = p.timeoutSeconds
-            hideMetadata = p.hideMetadata
+            rpcURLString = parsed.cleanRPCURL
         }
     }
 
-    private func buildDraft() -> (ServerProfile, ServerSecrets) {
+    private func buildDraft(using diag: ConnectionDiagnostics? = nil) -> (ServerProfile, ServerSecrets) {
         let policy: TLSPolicy
         switch tlsMode {
         case "allowSelfSigned":
@@ -229,18 +420,23 @@ struct ServerEditorSheet: View {
             policy = .systemTrust
         }
 
+        let effectiveURL = diag?.resolvedRPCURL ?? rpcURLString.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fallbackName = (try? RPCURLBuilder.build(from: rpcURLString).httpURL.host) ?? "Aria2 Server"
+        let fallbackName = (try? RPCURLBuilder.build(from: effectiveURL).httpURL.host) ?? "Aria2 Server"
+
+        let effectiveDir = defaultDownloadDir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (diag?.detectedDownloadDir ?? "")
+            : defaultDownloadDir.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let profile = ServerProfile(
             id: context.profile.id,
             name: trimmedName.isEmpty ? fallbackName : trimmedName,
-            rpcURLString: rpcURLString.trimmingCharacters(in: .whitespacesAndNewlines),
-            transport: transport,
+            rpcURLString: effectiveURL,
+            transport: configMode == .autoDetect ? .auto : transport,
             proxyAuthKind: proxyAuthKind,
             proxyUsername: proxyUsername.trimmingCharacters(in: .whitespacesAndNewlines),
             tlsPolicy: policy,
-            defaultDownloadDir: defaultDownloadDir.trimmingCharacters(in: .whitespacesAndNewlines),
+            defaultDownloadDir: effectiveDir,
             localMountPath: localMountPath.trimmingCharacters(in: .whitespacesAndNewlines),
             isLocalManaged: isLocalManaged,
             refreshIntervalSeconds: refreshIntervalSeconds,
@@ -259,13 +455,41 @@ struct ServerEditorSheet: View {
         return (profile, secrets)
     }
 
-    private func runConnectionTest() {
+    private func runDetectionOrTest(saveOnSuccess: Bool) {
         isTesting = true
         testStatusText = nil
-        let (profile, secrets) = buildDraft()
+        let rawAddr = rpcURLString
+        let (draftProfile, draftSecrets) = buildDraft()
+        let isAuto = (configMode == .autoDetect)
+
         Task {
             do {
-                let diag = try await store.testServerConnection(profile: profile, secrets: secrets)
+                let diag: ConnectionDiagnostics
+                if isAuto {
+                    diag = try await store.autoDetectServerConnection(
+                        rawAddress: rawAddr,
+                        profile: draftProfile,
+                        secrets: draftSecrets
+                    )
+                } else {
+                    diag = try await store.testServerConnection(
+                        profile: draftProfile,
+                        secrets: draftSecrets
+                    )
+                }
+
+                lastDiagnostics = diag
+                if let resolved = diag.resolvedRPCURL {
+                    rpcURLString = resolved
+                }
+                if let dir = diag.detectedDownloadDir, defaultDownloadDir.isEmpty {
+                    defaultDownloadDir = dir
+                }
+                if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   let host = try? RPCURLBuilder.build(from: rpcURLString).httpURL.host {
+                    name = host
+                }
+
                 testSucceeded = true
                 let fallbackNote = diag.fellBackFromWebSocket
                     ? tr(store.isZH, " (WSS unavailable; auto-fell back to HTTPS)", "（WebSocket 不可用，已自动回退至 HTTPS）")
@@ -275,6 +499,12 @@ struct ServerEditorSheet: View {
                     "Connected via \(diag.transport.rawValue) · aria2 \(diag.version) · \(diag.latencyMs) ms\(fallbackNote)",
                     "已通过 \(diag.transport.rawValue) 连接 · aria2 \(diag.version) · \(diag.latencyMs) ms\(fallbackNote)"
                 )
+
+                if saveOnSuccess {
+                    let (finalProfile, finalSecrets) = buildDraft(using: diag)
+                    store.saveServer(finalProfile, secrets: finalSecrets)
+                    dismiss()
+                }
             } catch {
                 testSucceeded = false
                 testStatusText = error.localizedDescription

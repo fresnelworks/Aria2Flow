@@ -56,4 +56,23 @@ struct RPCURLBuilderTests {
         let magnet = try RPCURLBuilder.normalizeDownloadURI("magnet:?xt=urn:btih:0123456789abcdef&dn=测试文件")
         #expect(magnet.hasPrefix("magnet:?xt=urn:btih:0123456789abcdef"))
     }
+
+    @Test("Smart input parser extracts host name, token secret, and basic auth without keeping secrets in URL")
+    func smartInputParsing() throws {
+        let withToken = try #require(RPCURLBuilder.parseSmartInput("https://token:myPass123@aria2.my-nas.com/jsonrpc"))
+        #expect(withToken.cleanRPCURL == "https://aria2.my-nas.com/jsonrpc")
+        #expect(withToken.suggestedName == "aria2.my-nas.com")
+        #expect(withToken.extractedRPCSecret == "myPass123")
+        #expect(withToken.extractedBasicUsername == nil)
+
+        let withBasic = try #require(RPCURLBuilder.parseSmartInput("https://admin:hunter2@nas.local:8443/rpc"))
+        #expect(withBasic.cleanRPCURL == "https://nas.local:8443/rpc")
+        #expect(withBasic.extractedBasicUsername == "admin")
+        #expect(withBasic.extractedBasicPassword == "hunter2")
+        #expect(withBasic.extractedRPCSecret == nil)
+
+        let wss = try #require(RPCURLBuilder.parseSmartInput("wss://seedbox.example.com/jsonrpc"))
+        #expect(wss.cleanRPCURL == "wss://seedbox.example.com/jsonrpc")
+        #expect(wss.suggestedName == "seedbox.example.com")
+    }
 }

@@ -26,7 +26,10 @@ struct AutoTransportFallbackTests {
             throw Aria2Error.webSocketUpgradeFailed("HTTP 400 Bad Request")
         }
         let workingHTTPS = StubTransport(kind: .https) { method, _ in
-            #expect(method == "aria2.getVersion")
+            #expect(method == "aria2.getVersion" || method == "aria2.getGlobalOption")
+            if method == "aria2.getGlobalOption" {
+                return .object(["dir": .string("/downloads")])
+            }
             return .object(["version": .string("1.37.0"), "enabledFeatures": .array([.string("HTTPS")])])
         }
 

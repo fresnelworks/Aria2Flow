@@ -14,7 +14,70 @@ public struct RPCEndpoints: Sendable, Equatable {
     }
 }
 
+public struct SmartServerInput: Sendable, Equatable {
+    public let cleanRPCURL: String
+    public let suggestedName: String
+    public let extractedRPCSecret: String?
+    public let extractedBasicUsername: String?
+    public let extractedBasicPassword: String?
+    public let preferredTransport: TransportPreference
+    public let hadExplicitScheme: Bool
+}
+
 public enum RPCURLBuilder {
+    /// Smartly inspects any pasted server string (full URL, ws/wss/http/https, bare host[:port],
+    /// or URLs containing `token:<secret>@` or `user:pass@`) and extracts clean parameters.
+    public static func parseSmartInput(_ raw: String) -> SmartServerInput? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let hadExplicitScheme = trimmed.contains("://")
+        let candidate = hadExplicitScheme ? trimmed : "https://" + trimmed
+        guard let comps = URLComponents(string: candidate),
+              let host = comps.host, !host.isEmpty else {
+            return nil
+        }
+
+        let schemeLower = (comps.scheme ?? "https").lowercased()
+        let preferredTransport: TransportPreference
+        switch schemeLower {
+        case "ws", "wss":
+            preferredTransport = .auto
+        case "http", "https":
+            preferredTransport = .auto
+        default:
+            return nil
+        }
+
+        var extractedRPCSecret: String?
+        var extractedBasicUser: String?
+        var extractedBasicPass: String?
+
+        if let user = comps.user, !user.isEmpty {
+            if user.lowercased() == "token", let pass = comps.password, !pass.isEmpty {
+                extractedRPCSecret = pass
+            } else {
+                extractedBasicUser = user
+                extractedBasicPass = comps.password
+            }
+        }
+
+        guard let endpoints = try? build(from: candidate) else { return nil }
+        let cleanURL = (schemeLower == "ws" || schemeLower == "wss")
+            ? endpoints.webSocketURL.absoluteString
+            : endpoints.httpURL.absoluteString
+
+        return SmartServerInput(
+            cleanRPCURL: cleanURL,
+            suggestedName: host,
+            extractedRPCSecret: extractedRPCSecret,
+            extractedBasicUsername: extractedBasicUser,
+            extractedBasicPassword: extractedBasicPass,
+            preferredTransport: preferredTransport,
+            hadExplicitScheme: hadExplicitScheme
+        )
+    }
+
     /// Parses a user-supplied aria2 RPC URL (http/https/ws/wss or bare host:port)
     /// and returns clean HTTP(S) and WS(S) endpoints without embedding rpc-secret in URL userinfo.
     public static func build(from raw: String) throws -> RPCEndpoints {

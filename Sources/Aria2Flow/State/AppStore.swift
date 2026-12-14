@@ -415,7 +415,7 @@ final class AppStore {
 
     func openNewServerEditor() {
         serverEditorContext = ServerEditorContext(
-            profile: ServerProfile.templateRemoteHTTPS(),
+            profile: ServerProfile(name: "", rpcURLString: "", transport: .auto),
             secrets: ServerSecrets(),
             isNew: true
         )
@@ -461,6 +461,10 @@ final class AppStore {
             Task { await testClient.close() }
         }
         return try await testClient.testConnection()
+    }
+
+    func autoDetectServerConnection(rawAddress: String, profile: ServerProfile, secrets: ServerSecrets) async throws -> ConnectionDiagnostics {
+        try await Aria2Client.autoDetect(rawAddress: rawAddress, baseProfile: profile, secrets: secrets)
     }
 
     // MARK: - Download Actions
