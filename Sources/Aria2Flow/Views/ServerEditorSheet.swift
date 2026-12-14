@@ -226,7 +226,11 @@ struct ServerEditorSheet: View {
                     .buttonStyle(.plain)
                 }
 
-                Text(tr(store.isZH, "Stored securely in macOS Keychain and sent in JSON-RPC params (special characters fully supported).", "密钥安全保存在 macOS 钥匙串中，并通过 JSON-RPC 参数传递（完整支持特殊字符）。"))
+                Text(
+                    HybridSecretStore.activeStorageKind == .keychain
+                        ? tr(store.isZH, "Stored securely in macOS Keychain and sent in JSON-RPC params (special characters fully supported).", "密钥安全保存在 macOS 钥匙串中，并通过 JSON-RPC 参数传递（完整支持特殊字符）。")
+                        : tr(store.isZH, "Stored locally in a private 0600 credentials file (no Keychain prompts on ad-hoc builds) and sent in JSON-RPC params.", "密钥保存在仅当前用户可读的本地 0600 凭据文件中（自签/开源版无钥匙串弹窗），并通过 JSON-RPC 参数传递。")
+                )
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

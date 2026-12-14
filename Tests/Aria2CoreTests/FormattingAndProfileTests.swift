@@ -74,4 +74,29 @@ struct FormattingAndProfileTests {
         let resolved = repo.resolve(profile)
         #expect(resolved.secrets == secrets)
     }
+
+    @Test("FileSecretStore enforces 0600 permissions and HybridSecretStore selects private file for ad-hoc builds")
+    func fileAndHybridSecretStore() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let credsURL = tempDir.appendingPathComponent("credentials.json")
+        let hybrid = HybridSecretStore(hasStableSigningIdentity: false, credentialsFileURL: credsURL)
+        #expect(hybrid.activeKind == .privateFile)
+
+        let id = UUID()
+        let secrets = ServerSecrets(rpcSecret: "p@ss/123!", proxyPasswordOrToken: "tok-xyz")
+        try hybrid.saveSecrets(secrets, for: id)
+
+        let attrs = try FileManager.default.attributesOfItem(atPath: credsURL.path)
+        let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue
+        #expect(perms == 0o600)
+
+        let loaded = try hybrid.loadSecrets(for: id)
+        #expect(loaded == secrets)
+
+        try hybrid.deleteSecrets(for: id)
+        let afterDelete = try hybrid.loadSecrets(for: id)
+        #expect(afterDelete.isEmpty)
+    }
 }

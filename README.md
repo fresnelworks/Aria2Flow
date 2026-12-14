@@ -10,7 +10,7 @@ A modern, native macOS SwiftUI client for **aria2** built with Swift 6—designe
   - Sends `--rpc-secret` strictly inside JSON-RPC `params` (never unencoded in URL userinfo), supporting any special characters and portless `https://aria2.example.com/jsonrpc` URLs.
   - Separate **Reverse Proxy Auth** (HTTP Basic, Bearer, or custom headers like Cloudflare Access).
   - Per-server **TLS Policy** (System Trust, Leaf Certificate SHA-256 Pinning, or opt-in LAN Self-Signed).
-  - All secrets are stored securely in **macOS Keychain** (`Security.framework`), never in plain JSON or `UserDefaults`.
+  - Hybrid credential storage: automatically uses **macOS Keychain** for certificate-signed builds (Apple Developer ID / local cert) and an owner-only `0600` private credentials file for ad-hoc (`$0`) open-source builds so updates never trigger Keychain prompts.
 - **Native macOS UI (SwiftUI, macOS 14+):**
   - Unified `NavigationSplitView` + Comfortable/Compact download list + collapsible `.inspector` (Swift Charts live speed sparkline, Canvas piece bitfield map, selective torrent file checkboxes, BitTorrent peers/trackers, and editable per-task options).
   - **Menu Bar Companion (`MenuBarExtra`)** showing live download speed, quick-paste URL input, and one-click pause/resume.
