@@ -260,6 +260,58 @@ struct FlowCard<Content: View>: View {
     }
 }
 
+/// Renders a crisp, Retina-sharp macOS template NSImage matching the dual-wave Aria2Flow brand mark.
+enum MenuBarFlowIcon {
+    @MainActor
+    static let templateImage: NSImage = {
+        let size = NSSize(width: 18, height: 18)
+        let image = NSImage(size: size, flipped: false) { rect in
+            guard let cg = NSGraphicsContext.current?.cgContext else { return false }
+            cg.setShouldAntialias(true)
+            cg.setAllowsAntialiasing(true)
+            cg.setStrokeColor(NSColor.black.cgColor)
+            cg.setLineWidth(1.85)
+            cg.setLineCap(.round)
+            cg.setLineJoin(.round)
+
+            func wavePath(center: CGPoint, radius r: CGFloat, halfSpanDegrees: CGFloat) -> CGPath {
+                let rad = halfSpanDegrees * .pi / 180.0
+                let dx = r * cos((90 - halfSpanDegrees) * .pi / 180.0)
+                let dy = r * sin((90 - halfSpanDegrees) * .pi / 180.0)
+
+                let leftCenter = CGPoint(x: center.x - dx, y: center.y - dy)
+                let rightCenter = CGPoint(x: center.x + dx, y: center.y + dy)
+
+                let leftStart = (.pi / 2) + rad
+                let leftEnd = (.pi / 2) - rad
+                let rightStart = (3 * .pi / 2) - rad
+                let rightEnd = (3 * .pi / 2) + rad
+
+                let path = CGMutablePath()
+                path.addArc(center: leftCenter, radius: r, startAngle: leftStart, endAngle: leftEnd, clockwise: true)
+                path.addArc(center: rightCenter, radius: r, startAngle: rightStart, endAngle: rightEnd, clockwise: false)
+                return path
+            }
+
+            let cx = rect.midX
+            let cy = rect.midY
+            let r: CGFloat = 3.65
+            let vOff: CGFloat = 2.15
+            let stagger: CGFloat = 0.55
+
+            cg.addPath(wavePath(center: CGPoint(x: cx - stagger, y: cy + vOff), radius: r, halfSpanDegrees: 44))
+            cg.strokePath()
+
+            cg.addPath(wavePath(center: CGPoint(x: cx + stagger, y: cy - vOff), radius: r, halfSpanDegrees: 44))
+            cg.strokePath()
+
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }()
+}
+
 /// Displays the real bundled macOS AppIcon cleanly inside Empty/Onboarding surfaces.
 struct AppIconMarkView: View {
     var size: CGFloat = 64

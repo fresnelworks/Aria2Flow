@@ -86,7 +86,7 @@ struct Aria2FlowApp: App {
             MenuBarView(store: store)
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: "arrow.down.circle")
+                Image(nsImage: MenuBarFlowIcon.templateImage)
                 if store.globalStat.downloadSpeed > 0 {
                     Text(ByteFormatting.compactSpeed(store.globalStat.downloadSpeed))
                         .monospacedDigit()
