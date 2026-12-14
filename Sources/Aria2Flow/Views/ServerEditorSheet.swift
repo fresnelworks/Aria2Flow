@@ -70,21 +70,20 @@ struct ServerEditorSheet: View {
 
             Divider().opacity(0.6)
 
-            if configMode == .autoDetect {
-                autoDetectForm
-            } else {
-                manualForm
+            Group {
+                if configMode == .autoDetect {
+                    autoDetectForm
+                } else {
+                    manualForm
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             Divider().opacity(0.6)
 
             footerBar
         }
-        .frame(
-            width: configMode == .autoDetect ? 500 : 580,
-            height: configMode == .autoDetect ? 360 : 600
-        )
-        .animation(FlowMotion.smooth, value: configMode)
+        .frame(width: 560, height: 520)
         .onAppear {
             loadInitialState()
         }
@@ -205,9 +204,9 @@ struct ServerEditorSheet: View {
                     .font(.body.monospaced())
 
                 Picker(tr(store.isZH, "Transport", "传输协议"), selection: $transport) {
-                    ForEach(TransportPreference.allCases, id: \.self) { pref in
-                        Text(store.isZH ? pref.labelZH : pref.labelEN).tag(pref)
-                    }
+                    Text(tr(store.isZH, "Auto", "自动")).tag(TransportPreference.auto)
+                    Text("HTTP / HTTPS").tag(TransportPreference.http)
+                    Text("WebSocket").tag(TransportPreference.webSocket)
                 }
                 .pickerStyle(.segmented)
 
@@ -222,8 +221,9 @@ struct ServerEditorSheet: View {
                         revealSecret.toggle()
                     } label: {
                         Image(systemName: revealSecret ? "eye.slash" : "eye")
+                            .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
                 }
 
                 Text(tr(store.isZH, "Stored securely in macOS Keychain and sent in JSON-RPC params (special characters fully supported).", "密钥安全保存在 macOS 钥匙串中，并通过 JSON-RPC 参数传递（完整支持特殊字符）。"))
