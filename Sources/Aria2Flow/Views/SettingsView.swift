@@ -13,7 +13,7 @@ struct SettingsView: View {
 
             GlobalOptionsSettingsTab(store: store)
                 .tabItem {
-                    Label(tr(store.isZH, "aria2 Options", "aria2 选项"), systemImage: "slider.horizontal.3")
+                    Label(tr(store.isZH, "Downloads", "下载选项"), systemImage: "slider.horizontal.3")
                 }
 
             LocalDaemonSettingsTab(store: store)
@@ -26,7 +26,7 @@ struct SettingsView: View {
                     Label(tr(store.isZH, "Updates", "更新"), systemImage: "arrow.triangle.2.circlepath")
                 }
         }
-        .frame(width: 600, height: 440)
+        .frame(width: 640, height: 500)
     }
 }
 
@@ -75,136 +75,468 @@ private struct GeneralSettingsTab: View {
     }
 }
 
+// MARK: - Human-Friendly aria2 Options Tab
+
+private enum OptionsViewTier: String, CaseIterable, Identifiable {
+    case essentials
+    case advanced
+
+    var id: String { rawValue }
+
+    func title(zh: Bool) -> String {
+        switch self {
+        case .essentials: return tr(zh, "Essentials", "常用")
+        case .advanced: return tr(zh, "Advanced", "高级")
+        }
+    }
+}
+
+private enum SpeedLimitUnit: String, CaseIterable, Identifiable {
+    case kbps = "K"
+    case mbps = "M"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .kbps: return "KB/s"
+        case .mbps: return "MB/s"
+        }
+    }
+}
+
 private struct GlobalOptionsSettingsTab: View {
     @Bindable var store: AppStore
-    @State private var showAllOptions: Bool = false
+    @State private var tier: OptionsViewTier = .essentials
     @State private var searchText: String = ""
     @State private var draftValues: [String: String] = [:]
     @State private var isFetchingTrackers: Bool = false
+    @State private var isSaving: Bool = false
 
-    private var definitions: [Aria2OptionDefinition] {
-        let base = showAllOptions ? Aria2OptionCatalog.all : Aria2OptionCatalog.common
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let filtered = query.isEmpty ? base : base.filter { def in
-            def.key.lowercased().contains(query)
-                || def.titleEN.lowercased().contains(query)
-                || def.titleZH.lowercased().contains(query)
+    private var pendingChanges: [String: String] {
+        var delta: [String: String] = [:]
+        for (k, v) in draftValues where (store.globalOptions[k] ?? "") != v {
+            delta[k] = v
         }
-        return filtered.filter(\.supportsGlobalChange)
+        return delta
+    }
+
+    private var hasUnsavedChanges: Bool {
+        !pendingChanges.isEmpty
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                TextField(tr(store.isZH, "Filter aria2 options…", "搜索 aria2 选项…"), text: $searchText)
-                    .textFieldStyle(.roundedBorder)
-                Toggle(tr(store.isZH, "All Options", "全部选项"), isOn: $showAllOptions)
-                Button(tr(store.isZH, "Reload", "刷新")) {
-                    Task {
-                        await store.loadGlobalOptions()
-                        draftValues = store.globalOptions
+            // Top bar: Essentials / Advanced switcher + optional Search + Reload
+            HStack(spacing: 10) {
+                SlidingPillControl(
+                    items: OptionsViewTier.allCases,
+                    selection: $tier,
+                    title: { $0.title(zh: store.isZH) }
+                )
+                .frame(width: 180)
+
+                if tier == .advanced {
+                    HStack(spacing: 5) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                        TextField(tr(store.isZH, "Search options…", "搜索选项…"), text: $searchText)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12))
+                        if !searchText.isEmpty {
+                            Button {
+                                searchText = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(FlowPalette.subtleFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(FlowPalette.hairline, lineWidth: 0.65))
+                } else {
+                    Spacer()
+                }
+
+                QuietIconButton(
+                    systemImage: "arrow.clockwise",
+                    helpText: tr(store.isZH, "Reload from Server", "从服务器重新加载")
+                ) {
+                    reloadOptions()
                 }
             }
-            .padding()
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
 
-            Divider()
+            Divider().opacity(0.6)
 
-            if store.isLoadingGlobalOptions {
-                ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if store.isLoadingGlobalOptions && draftValues.isEmpty {
+                VStack(spacing: 10) {
+                    ProgressView()
+                    Text(tr(store.isZH, "Loading server settings…", "正在加载服务器设置…"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if case .error = store.connectionState, draftValues.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "wifi.slash")
+                        .font(.system(size: 26, weight: .light))
+                        .foregroundStyle(.tertiary)
+                    Text(tr(store.isZH, "Connect to a server to adjust download settings.", "连接服务器后即可调整下载设置。"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Button(tr(store.isZH, "Reload", "重试")) {
+                        reloadOptions()
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if tier == .essentials {
+                essentialsForm
             } else {
-                Form {
-                    ForEach(definitions) { def in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(store.isZH ? def.titleZH : def.titleEN)
-                                        .font(.callout.weight(.medium))
-                                    Text(def.key)
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
+                advancedForm
+            }
 
-                                optionEditor(for: def)
-                                    .frame(width: 220)
-                            }
+            Divider().opacity(0.6)
 
-                            if def.key == "bt-tracker" {
-                                HStack {
-                                    Button {
-                                        fetchTrackers()
-                                    } label: {
-                                        if isFetchingTrackers {
-                                            ProgressView().controlSize(.mini)
-                                        } else {
-                                            Text(tr(store.isZH, "Fetch Public Trackers (ngosang)", "拉取最新公开 Tracker"))
-                                        }
-                                    }
-                                    .buttonStyle(.link)
-                                    .font(.caption)
-                                    .disabled(isFetchingTrackers)
-                                    Spacer()
-                                }
+            // Clean footer with unsaved indicator, Revert, and Save
+            HStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(hasUnsavedChanges ? FlowPalette.warning : FlowPalette.success)
+                        .frame(width: 6.5, height: 6.5)
+                    Text(
+                        hasUnsavedChanges
+                            ? tr(store.isZH, "\(pendingChanges.count) unsaved change(s) · \(store.selectedProfile.name)", "\(pendingChanges.count) 项未保存修改 · \(store.selectedProfile.name)")
+                            : tr(store.isZH, "Synced with \(store.selectedProfile.name)", "已与「\(store.selectedProfile.name)」同步")
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                if hasUnsavedChanges {
+                    Button(tr(store.isZH, "Revert", "还原")) {
+                        withAnimation(FlowMotion.snappy) {
+                            draftValues = store.globalOptions
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                }
+
+                Button {
+                    applyChanges()
+                } label: {
+                    if isSaving {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text(tr(store.isZH, "Save Changes", "保存更改"))
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!hasUnsavedChanges || isSaving)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 11)
+        }
+        .onAppear {
+            reloadOptions()
+        }
+    }
+
+    // MARK: - Essentials Form (Human-First)
+
+    private var essentialsForm: some View {
+        Form {
+            Section(tr(store.isZH, "Storage", "存储")) {
+                LabeledContent(tr(store.isZH, "Download Folder", "默认下载目录")) {
+                    TextField("", text: stringBinding(for: "dir"), prompt: Text("/downloads"))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 280)
+                }
+
+                Toggle(
+                    tr(store.isZH, "Resume incomplete downloads", "断点续传未完成的文件"),
+                    isOn: boolBinding(for: "continue")
+                )
+            }
+
+            Section(tr(store.isZH, "Speed Limits", "速度限制")) {
+                SpeedLimitRow(
+                    title: tr(store.isZH, "Global Download Limit", "全局下载限速"),
+                    zh: store.isZH,
+                    rawValue: stringBinding(for: "max-overall-download-limit")
+                )
+                SpeedLimitRow(
+                    title: tr(store.isZH, "Global Upload Limit", "全局上传限速"),
+                    zh: store.isZH,
+                    rawValue: stringBinding(for: "max-overall-upload-limit")
+                )
+                SpeedLimitRow(
+                    title: tr(store.isZH, "Per-Download Limit", "单任务下载限速"),
+                    zh: store.isZH,
+                    rawValue: stringBinding(for: "max-download-limit")
+                )
+            }
+
+            Section(tr(store.isZH, "Connections", "连接数")) {
+                StepperRow(
+                    title: tr(store.isZH, "Simultaneous Downloads", "同时下载任务数"),
+                    value: intBinding(for: "max-concurrent-downloads", fallback: 5),
+                    range: 1...32
+                )
+                StepperRow(
+                    title: tr(store.isZH, "Connections per File", "单文件分段连接数"),
+                    value: intBinding(for: "split", fallback: 5),
+                    range: 1...32
+                )
+                StepperRow(
+                    title: tr(store.isZH, "Connections per Server", "单服务器最大连接数"),
+                    value: intBinding(for: "max-connection-per-server", fallback: 5),
+                    range: 1...16
+                )
+            }
+
+            Section(tr(store.isZH, "Network & BitTorrent", "网络与 BitTorrent")) {
+                LabeledContent(tr(store.isZH, "Download Proxy", "下载代理")) {
+                    TextField("", text: stringBinding(for: "all-proxy"), prompt: Text(tr(store.isZH, "None (e.g. http://127.0.0.1:7890)", "无（如 http://127.0.0.1:7890）")))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 280)
+                }
+
+                LabeledContent(tr(store.isZH, "Public BitTorrent Trackers", "公开 BitTorrent Tracker")) {
+                    HStack(spacing: 8) {
+                        let count = trackerCount
+                        Text(count > 0
+                             ? tr(store.isZH, "\(count) active", "\(count) 条已配置")
+                             : tr(store.isZH, "None", "未配置"))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+
+                        Button {
+                            fetchTrackers()
+                        } label: {
+                            if isFetchingTrackers {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Text(tr(store.isZH, "Update List", "拉取最新"))
                             }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isFetchingTrackers)
+
+                        if count > 0 {
+                            Button(tr(store.isZH, "Clear", "清空")) {
+                                draftValues["bt-tracker"] = ""
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         }
                     }
                 }
-                .formStyle(.grouped)
             }
-
-            Divider()
-
-            HStack {
-                Text(tr(store.isZH, "Applies live via aria2.changeGlobalOption on \(store.selectedProfile.name)", "通过 aria2.changeGlobalOption 实时应用至「\(store.selectedProfile.name)」"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button(tr(store.isZH, "Apply Changes", "应用修改")) {
-                    var delta: [String: String] = [:]
-                    for (k, v) in draftValues where store.globalOptions[k] != v {
-                        delta[k] = v
-                    }
-                    Task { await store.saveGlobalOptions(delta) }
-                }
-                .buttonStyle(.borderedProminent)
-            }
-            .padding()
         }
-        .onAppear {
-            Task {
-                await store.loadGlobalOptions()
-                draftValues = store.globalOptions
+        .formStyle(.grouped)
+    }
+
+    // MARK: - Advanced Form (Grouped by Category)
+
+    private var advancedForm: some View {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let matching = Aria2OptionCatalog.all.filter { def in
+            guard def.supportsGlobalChange else { return false }
+            if query.isEmpty { return true }
+            return def.key.lowercased().contains(query)
+                || def.titleEN.lowercased().contains(query)
+                || def.titleZH.lowercased().contains(query)
+                || def.summaryEN.lowercased().contains(query)
+                || def.summaryZH.lowercased().contains(query)
+        }
+
+        return Form {
+            ForEach(Aria2OptionCategory.allCases, id: \.self) { category in
+                let items = matching.filter { $0.category == category }
+                if !items.isEmpty {
+                    Section(categoryTitle(category)) {
+                        ForEach(items) { def in
+                            advancedOptionRow(def)
+                        }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    @ViewBuilder
+    private func advancedOptionRow(_ def: Aria2OptionDefinition) -> some View {
+        if def.key == "bt-tracker" {
+            LabeledContent {
+                HStack(spacing: 8) {
+                    Text(trackerCount > 0
+                         ? tr(store.isZH, "\(trackerCount) trackers", "\(trackerCount) 条")
+                         : tr(store.isZH, "None", "未配置"))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Button(tr(store.isZH, "Update List", "拉取最新")) { fetchTrackers() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isFetchingTrackers)
+                    if trackerCount > 0 {
+                        Button(tr(store.isZH, "Clear", "清空")) { draftValues["bt-tracker"] = "" }
+                            .buttonStyle(.borderless)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } label: {
+                optionLabel(def)
+            }
+        } else if def.key.hasSuffix("-limit") {
+            SpeedLimitRow(
+                title: store.isZH ? def.titleZH : def.titleEN,
+                subtitle: store.isZH ? def.summaryZH : def.summaryEN,
+                tooltip: def.key,
+                zh: store.isZH,
+                rawValue: stringBinding(for: def.key)
+            )
+        } else {
+            switch def.valueKind {
+            case .boolean:
+                Toggle(isOn: boolBinding(for: def.key)) {
+                    optionLabel(def)
+                }
+                .help(def.key)
+
+            case .choice(let choices):
+                LabeledContent {
+                    Picker("", selection: stringBinding(for: def.key)) {
+                        ForEach(choices, id: \.self) { c in
+                            Text(choiceLabel(c)).tag(c)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 150)
+                } label: {
+                    optionLabel(def)
+                }
+                .help(def.key)
+
+            case .integer:
+                LabeledContent {
+                    HStack(spacing: 6) {
+                        TextField("", text: stringBinding(for: def.key))
+                            .textFieldStyle(.roundedBorder)
+                            .multilineTextAlignment(.trailing)
+                            .font(.callout.monospacedDigit())
+                            .frame(width: 72)
+                        Stepper("", value: intBinding(for: def.key, fallback: 0), in: 0...10000)
+                            .labelsHidden()
+                    }
+                } label: {
+                    optionLabel(def)
+                }
+                .help(def.key)
+
+            case .text, .size:
+                LabeledContent {
+                    TextField("", text: stringBinding(for: def.key))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 210)
+                } label: {
+                    optionLabel(def)
+                }
+                .help(def.key)
             }
         }
     }
 
-    @ViewBuilder
-    private func optionEditor(for def: Aria2OptionDefinition) -> some View {
-        let binding = Binding<String>(
-            get: { draftValues[def.key] ?? store.globalOptions[def.key] ?? "" },
-            set: { draftValues[def.key] = $0 }
-        )
+    private func optionLabel(_ def: Aria2OptionDefinition) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(store.isZH ? def.titleZH : def.titleEN)
+                .font(.callout)
+            Text(store.isZH ? def.summaryZH : def.summaryEN)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        }
+    }
 
-        switch def.valueKind {
-        case .boolean:
-            Toggle("", isOn: Binding<Bool>(
-                get: { binding.wrappedValue.lowercased() == "true" },
-                set: { binding.wrappedValue = $0 ? "true" : "false" }
-            ))
-            .labelsHidden()
-        case .choice(let choices):
-            Picker("", selection: binding) {
-                ForEach(choices, id: \.self) { c in
-                    Text(c).tag(c)
-                }
-            }
-            .labelsHidden()
-        default:
-            TextField("", text: binding)
-                .textFieldStyle(.roundedBorder)
-                .font(.caption.monospaced())
+    private func categoryTitle(_ cat: Aria2OptionCategory) -> String {
+        switch cat {
+        case .general: return tr(store.isZH, "General", "通用")
+        case .speedAndConnections: return tr(store.isZH, "Speed & Connections", "速度与连接")
+        case .filesAndStorage: return tr(store.isZH, "Files & Storage", "文件与存储")
+        case .httpAndProxy: return tr(store.isZH, "HTTP & Proxy", "HTTP 与代理")
+        case .bittorrent: return "BitTorrent"
+        }
+    }
+
+    private func choiceLabel(_ raw: String) -> String {
+        switch raw {
+        case "none": return tr(store.isZH, "None", "无")
+        case "prealloc": return "prealloc"
+        case "trunc": return "trunc"
+        case "falloc": return "falloc"
+        case "true": return tr(store.isZH, "Enabled", "开启")
+        case "false": return tr(store.isZH, "Disabled", "关闭")
+        case "mem": return tr(store.isZH, "In Memory", "仅内存")
+        default: return raw
+        }
+    }
+
+    // MARK: - Bindings & Actions
+
+    private var trackerCount: Int {
+        let raw = draftValues["bt-tracker"] ?? store.globalOptions["bt-tracker"] ?? ""
+        return raw.split(separator: ",").filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+    }
+
+    private func stringBinding(for key: String) -> Binding<String> {
+        Binding(
+            get: { draftValues[key] ?? store.globalOptions[key] ?? "" },
+            set: { draftValues[key] = $0 }
+        )
+    }
+
+    private func boolBinding(for key: String) -> Binding<Bool> {
+        Binding(
+            get: { (draftValues[key] ?? store.globalOptions[key] ?? "false").lowercased() == "true" },
+            set: { draftValues[key] = $0 ? "true" : "false" }
+        )
+    }
+
+    private func intBinding(for key: String, fallback: Int) -> Binding<Int> {
+        Binding(
+            get: { Int(draftValues[key] ?? store.globalOptions[key] ?? "") ?? fallback },
+            set: { draftValues[key] = String($0) }
+        )
+    }
+
+    private func reloadOptions() {
+        Task {
+            await store.loadGlobalOptions()
+            draftValues = store.globalOptions
+        }
+    }
+
+    private func applyChanges() {
+        let delta = pendingChanges
+        guard !delta.isEmpty else { return }
+        isSaving = true
+        Task {
+            await store.saveGlobalOptions(delta)
+            draftValues = store.globalOptions
+            isSaving = false
         }
     }
 
@@ -215,11 +547,132 @@ private struct GlobalOptionsSettingsTab: View {
             do {
                 let list = try await TrackerListFetcher.fetch(source: .domains)
                 draftValues["bt-tracker"] = list.joined(separator: ",")
-                store.showBanner(tr(store.isZH, "Loaded \(list.count) trackers — click Apply Changes", "已获取 \(list.count) 条 Tracker，请点击「应用修改」"))
+                store.showBanner(tr(store.isZH, "Loaded \(list.count) trackers — click Save Changes", "已获取 \(list.count) 条 Tracker，点击「保存更改」生效"))
             } catch {
-                store.showBanner(error.localizedDescription, isError: true)
+                store.showBanner(localizedErrorText(error, zh: store.isZH), isError: true)
             }
         }
+    }
+}
+
+private struct StepperRow: View {
+    let title: String
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+
+    var body: some View {
+        LabeledContent(title) {
+            HStack(spacing: 8) {
+                Text("\(value)")
+                    .font(.callout.monospacedDigit())
+                    .frame(minWidth: 28, alignment: .trailing)
+                Stepper("", value: $value, in: range)
+                    .labelsHidden()
+            }
+        }
+    }
+}
+
+/// Human-friendly speed limit row: converts raw aria2 byte values (`"0"`, `"10485760"`, `"500K"`)
+/// into an "Unlimited" toggle or clean number + KB/s / MB/s picker.
+private struct SpeedLimitRow: View {
+    let title: String
+    var subtitle: String? = nil
+    var tooltip: String? = nil
+    let zh: Bool
+    @Binding var rawValue: String
+
+    @State private var isLimited: Bool = false
+    @State private var amountText: String = "10"
+    @State private var unit: SpeedLimitUnit = .mbps
+
+    var body: some View {
+        LabeledContent {
+            HStack(spacing: 8) {
+                if isLimited {
+                    TextField("", text: $amountText)
+                        .textFieldStyle(.roundedBorder)
+                        .multilineTextAlignment(.trailing)
+                        .font(.callout.monospacedDigit())
+                        .frame(width: 68)
+                        .onChange(of: amountText) { _, _ in pushToRaw() }
+
+                    Picker("", selection: $unit) {
+                        ForEach(SpeedLimitUnit.allCases) { u in
+                            Text(u.label).tag(u)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 78)
+                    .onChange(of: unit) { _, _ in pushToRaw() }
+                } else {
+                    Text(tr(zh, "Unlimited", "不限速"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+
+                Toggle("", isOn: $isLimited)
+                    .labelsHidden()
+                    .onChange(of: isLimited) { _, limited in
+                        if limited {
+                            if amountText.isEmpty || amountText == "0" {
+                                amountText = "10"
+                                unit = .mbps
+                            }
+                            pushToRaw()
+                        } else {
+                            rawValue = "0"
+                        }
+                    }
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.callout)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            }
+        }
+        .help(tooltip ?? "")
+        .onAppear { syncFromRaw(rawValue) }
+        .onChange(of: rawValue) { _, newValue in
+            syncFromRaw(newValue)
+        }
+    }
+
+    private func syncFromRaw(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if trimmed.isEmpty || trimmed == "0" {
+            isLimited = false
+            return
+        }
+        isLimited = true
+        if trimmed.hasSuffix("M"), let val = Int(trimmed.dropLast()), val > 0 {
+            amountText = "\(val)"
+            unit = .mbps
+        } else if trimmed.hasSuffix("K"), let val = Int(trimmed.dropLast()), val > 0 {
+            amountText = "\(val)"
+            unit = .kbps
+        } else if let bytes = Int64(trimmed), bytes > 0 {
+            if bytes >= 1_048_576 && bytes % 1_048_576 == 0 {
+                amountText = "\(bytes / 1_048_576)"
+                unit = .mbps
+            } else {
+                amountText = "\(max(1, bytes / 1024))"
+                unit = .kbps
+            }
+        }
+    }
+
+    private func pushToRaw() {
+        let digits = amountText.filter(\.isNumber)
+        guard let num = Int(digits), num > 0 else {
+            return
+        }
+        rawValue = "\(num)\(unit.rawValue)"
     }
 }
 
@@ -244,7 +697,7 @@ private struct LocalDaemonSettingsTab: View {
                     LabeledContent(tr(store.isZH, "Status", "运行状态")) {
                         HStack(spacing: 6) {
                             Circle()
-                                .fill(status.isRunning ? Color.green : Color.secondary)
+                                .fill(status.isRunning ? FlowPalette.success : Color.secondary)
                                 .frame(width: 8, height: 8)
                             Text(status.isRunning
                                  ? tr(store.isZH, "Running (PID \(status.pid ?? 0))", "运行中 (PID \(status.pid ?? 0))")
