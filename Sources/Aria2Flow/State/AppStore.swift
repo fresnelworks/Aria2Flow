@@ -176,6 +176,7 @@ final class AppStore {
 
     private var client: Aria2Client?
     private var pollTask: Task<Void, Never>?
+    private var hasBootstrapped: Bool = false
     private var knownActiveGIDs: Set<String> = []
     private var bannerDismissTask: Task<Void, Never>?
 
@@ -306,6 +307,8 @@ final class AppStore {
     // MARK: - Lifecycle
 
     func bootstrap() {
+        guard !hasBootstrapped else { return }
+        hasBootstrapped = true
         NotificationService.shared.requestAuthorizationIfNeeded()
         Task {
             await refreshLocalDaemonStatus()
