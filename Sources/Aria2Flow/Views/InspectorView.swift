@@ -77,6 +77,63 @@ struct InspectorView: View {
                 .onAppear {
                     syncFileSelection()
                 }
+            } else if store.selectedTasks.count > 1 {
+                let selected = store.selectedTasks
+                let totalBytes = selected.reduce(Int64(0)) { $0 + $1.totalLength }
+                let completedBytes = selected.reduce(Int64(0)) { $0 + $1.completedLength }
+                let combinedDown = selected.reduce(Int64(0)) { $0 + $1.downloadSpeed }
+                let canPause = selected.contains { $0.status == .active || $0.status == .waiting }
+                let canResume = selected.contains { $0.status == .paused }
+
+                VStack(spacing: 14) {
+                    Image(systemName: "checklist")
+                        .font(.system(size: 26, weight: .light))
+                        .foregroundStyle(FlowPalette.accent)
+
+                    VStack(spacing: 4) {
+                        Text(tr(store.isZH, "\(selected.count) Downloads Selected", "已选择 \(selected.count) 个下载任务"))
+                            .font(.callout.weight(.semibold))
+                        Text("\(ByteFormatting.bytes(completedBytes)) / \(ByteFormatting.bytes(totalBytes))")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        if combinedDown > 0 {
+                            Text("↓ \(ByteFormatting.speed(combinedDown))")
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(FlowPalette.accent)
+                        }
+                    }
+
+                    VStack(spacing: 8) {
+                        if canPause {
+                            Button {
+                                Task { await store.pauseTasks(selected) }
+                            } label: {
+                                Label(tr(store.isZH, "Pause Selected", "暂停所选"), systemImage: "pause.fill")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        if canResume {
+                            Button {
+                                Task { await store.resumeTasks(selected) }
+                            } label: {
+                                Label(tr(store.isZH, "Resume Selected", "继续所选"), systemImage: "play.fill")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        Button(role: .destructive) {
+                            Task { await store.removeTasks(selected, force: false) }
+                        } label: {
+                            Label(tr(store.isZH, "Remove Selected", "移除所选"), systemImage: "trash")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    .frame(maxWidth: 180)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding()
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: "sidebar.trailing")

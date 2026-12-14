@@ -247,6 +247,23 @@ struct Aria2FlowApp: App {
                 .keyboardShortcut("p", modifiers: .command)
                 .disabled(store.selectedTasks.isEmpty)
 
+                Button(tr(store.isZH, "Remove Selected", "移除选中项")) {
+                    Task { await store.removeTasks(store.selectedTasks, force: false) }
+                }
+                .keyboardShortcut(.delete, modifiers: .command)
+                .disabled(store.selectedTasks.isEmpty)
+
+                Button(tr(store.isZH, "Select All Downloads", "全选当前列表")) {
+                    store.selectedTaskIDs = Set(store.filteredTasks.map(\.gid))
+                }
+                .keyboardShortcut("a", modifiers: [.command, .shift])
+                .disabled(store.filteredTasks.isEmpty)
+
+                Button(tr(store.isZH, "Clear Selection", "取消选择")) {
+                    store.selectedTaskIDs.removeAll()
+                }
+                .disabled(store.selectedTaskIDs.isEmpty)
+
                 Button(tr(store.isZH, "Refresh Now", "立即刷新")) {
                     Task { await store.refreshNow() }
                 }

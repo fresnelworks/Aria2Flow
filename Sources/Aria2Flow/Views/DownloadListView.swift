@@ -12,8 +12,12 @@ struct DownloadListView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // One-click Clear All Failed bar (shown in Failed view whenever failed tasks exist)
-            if store.selectedFilter == .failed && failedCount > 0 {
+            // Batch action bar whenever multiple tasks are selected
+            if store.selectedTasks.count > 1 {
+                multiSelectionActionBar
+                Divider().opacity(0.45)
+            } else if store.selectedFilter == .failed && failedCount > 0 {
+                // One-click Clear All Failed bar (shown in Failed view whenever failed tasks exist)
                 failedBulkActionBar
                 Divider().opacity(0.45)
             }
@@ -24,8 +28,8 @@ struct DownloadListView: View {
                 } else if store.filteredTasks.isEmpty {
                     emptyStateHero
                 } else {
-                    // Native macOS NSTableView-backed List for true cell virtualization & 120fps scrolling
-                    List {
+                    // Native macOS NSTableView-backed List with true multi-select (⌘-click, ⇧-click, ⌘A, arrow keys)
+                    List(selection: $store.selectedTaskIDs) {
                         ForEach(store.filteredTasks) { task in
                             let isSelected = store.selectedTaskIDs.contains(task.gid)
                             DownloadCardRow(
@@ -34,9 +38,6 @@ struct DownloadListView: View {
                                 isSelected: isSelected,
                                 zh: store.isZH,
                                 canReveal: store.canRevealTask(task),
-                                onSelect: { multi in
-                                    handleSelection(gid: task.gid, additive: multi)
-                                },
                                 onPause: { Task { await store.pauseTasks([task]) } },
                                 onResume: { Task { await store.resumeTasks([task]) } },
                                 onRetry: { Task { await store.retryTask(task) } },
@@ -44,6 +45,7 @@ struct DownloadListView: View {
                                 onRemove: { Task { await store.removeTasks([task]) } }
                             )
                             .equatable()
+                            .tag(task.gid)
                             .listRowInsets(EdgeInsets(
                                 top: store.density == .comfortable ? 4 : 2,
                                 leading: 14,
@@ -59,6 +61,12 @@ struct DownloadListView: View {
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
+                    .background(TableViewMultiSelectConfigurator())
+                    .onChange(of: store.selectedTaskIDs) { _, _ in
+                        if let primary = store.primarySelectedTask {
+                            Task { await store.refreshInspectorIfNeeded(for: primary, force: true) }
+                        }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -86,6 +94,77 @@ struct DownloadListView: View {
         .onDrop(of: [.fileURL, .url, .plainText], isTargeted: $isDropTargeted) { providers in
             handleDrop(providers: providers)
         }
+    }
+
+    // MARK: - Multi-Selection Batch Action Bar
+
+    private var multiSelectionActionBar: some View {
+        let selected = store.selectedTasks
+        let canPause = selected.contains { $0.status == .active || $0.status == .waiting }
+        let canResume = selected.contains { $0.status == .paused }
+        let totalSize = selected.reduce(Int64(0)) { $0 + $1.totalLength }
+
+        return HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(FlowPalette.accent)
+                    .frame(width: 6.5, height: 6.5)
+                Text(
+                    totalSize > 0
+                        ? tr(store.isZH, "\(selected.count) selected · \(ByteFormatting.bytes(totalSize))", "已选择 \(selected.count) 项 · \(ByteFormatting.bytes(totalSize))")
+                        : tr(store.isZH, "\(selected.count) selected", "已选择 \(selected.count) 项")
+                )
+                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                .foregroundStyle(.primary)
+            }
+
+            Spacer()
+
+            if canPause {
+                Button {
+                    Task { await store.pauseTasks(selected) }
+                } label: {
+                    Label(tr(store.isZH, "Pause", "暂停"), systemImage: "pause.fill")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            if canResume {
+                Button {
+                    Task { await store.resumeTasks(selected) }
+                } label: {
+                    Label(tr(store.isZH, "Resume", "继续"), systemImage: "play.fill")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            Button(role: .destructive) {
+                Task { await store.removeTasks(selected, force: false) }
+            } label: {
+                Label(tr(store.isZH, "Remove", "移除"), systemImage: "trash")
+                    .font(.system(size: 11.5, weight: .medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button {
+                store.selectedTaskIDs.removeAll()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20, height: 20)
+            }
+            .buttonStyle(.plain)
+            .help(tr(store.isZH, "Clear Selection", "取消选择"))
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(FlowPalette.accent.opacity(0.06))
     }
 
     // MARK: - One-Click Clear All Failed Bar
@@ -144,26 +223,6 @@ struct DownloadListView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(FlowPalette.danger.opacity(0.05))
-    }
-
-    private func handleSelection(gid: String, additive: Bool) {
-        withAnimation(FlowMotion.snappy) {
-            if additive {
-                if store.selectedTaskIDs.contains(gid) {
-                    store.selectedTaskIDs.remove(gid)
-                } else {
-                    store.selectedTaskIDs.insert(gid)
-                }
-            } else {
-                store.selectedTaskIDs = [gid]
-                if !store.showInspector {
-                    store.showInspector = true
-                }
-            }
-        }
-        if let primary = store.primarySelectedTask {
-            Task { await store.refreshInspectorIfNeeded(for: primary, force: true) }
-        }
     }
 
     // MARK: - Crafted Onboarding / Empty / Error States
@@ -354,7 +413,6 @@ private struct DownloadCardRow: View, Equatable {
     let isSelected: Bool
     let zh: Bool
     let canReveal: Bool
-    let onSelect: (Bool) -> Void
     let onPause: () -> Void
     let onResume: () -> Void
     let onRetry: () -> Void
@@ -395,10 +453,6 @@ private struct DownloadCardRow: View, Equatable {
             shape.strokeBorder(borderColor, lineWidth: isSelected ? 1.2 : 0.7)
         )
         .contentShape(shape)
-        .onTapGesture {
-            let cmdPressed = NSEvent.modifierFlags.contains(.command)
-            onSelect(cmdPressed)
-        }
         .onHover { hovering in
             withAnimation(.easeOut(duration: 0.12)) {
                 isHovered = hovering
@@ -602,5 +656,60 @@ private struct DownloadCardRow: View, Equatable {
         case .error: return tr(zh, "Failed", "失败")
         case .removed: return tr(zh, "Removed", "已移除")
         }
+    }
+}
+
+/// Configures the backing `NSTableView` of SwiftUI's `List(selection:)` so native macOS
+/// multi-select (`⌘-click`, `⇧-click`, `⌘A`, arrow keys) works while letting `DownloadCardRow`
+/// draw its own crisp rounded card highlight without AppKit's full-width blue selection bar.
+private struct TableViewMultiSelectConfigurator: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            configureTableView(near: view)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async {
+            configureTableView(near: nsView)
+        }
+    }
+
+    @MainActor
+    private func configureTableView(near view: NSView) {
+        var root: NSView? = view
+        for _ in 0..<4 {
+            if let parent = root?.superview {
+                root = parent
+            }
+        }
+        guard let searchRoot = root,
+              let tableView = findTableView(in: searchRoot) else {
+            return
+        }
+        if tableView.selectionHighlightStyle != .none {
+            tableView.selectionHighlightStyle = .none
+        }
+        if !tableView.allowsMultipleSelection {
+            tableView.allowsMultipleSelection = true
+        }
+        if !tableView.allowsEmptySelection {
+            tableView.allowsEmptySelection = true
+        }
+    }
+
+    @MainActor
+    private func findTableView(in view: NSView) -> NSTableView? {
+        if let tv = view as? NSTableView {
+            return tv
+        }
+        for sub in view.subviews {
+            if let found = findTableView(in: sub) {
+                return found
+            }
+        }
+        return nil
     }
 }
