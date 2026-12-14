@@ -148,6 +148,7 @@ final class AppStore {
     var selectedFilter: DownloadFilter = .all
     var searchQuery: String = ""
     var sortOrder: DownloadSortOrder = .defaultOrder
+    var sortAscending: Bool = false
     var selectedTaskIDs: Set<String> = []
     var showInspector: Bool = false
     var showAddDownloadSheet: Bool = false
@@ -253,15 +254,18 @@ final class AppStore {
 
         switch sortOrder {
         case .defaultOrder:
-            return bySearch
+            return sortAscending ? Array(bySearch.reversed()) : bySearch
         case .name:
-            return bySearch.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+            return bySearch.sorted {
+                let cmp = $0.displayName.localizedStandardCompare($1.displayName)
+                return sortAscending ? (cmp == .orderedAscending) : (cmp == .orderedDescending)
+            }
         case .progress:
-            return bySearch.sorted { $0.progress > $1.progress }
+            return bySearch.sorted { sortAscending ? ($0.progress < $1.progress) : ($0.progress > $1.progress) }
         case .speed:
-            return bySearch.sorted { $0.downloadSpeed > $1.downloadSpeed }
+            return bySearch.sorted { sortAscending ? ($0.downloadSpeed < $1.downloadSpeed) : ($0.downloadSpeed > $1.downloadSpeed) }
         case .size:
-            return bySearch.sorted { $0.totalLength > $1.totalLength }
+            return bySearch.sorted { sortAscending ? ($0.totalLength < $1.totalLength) : ($0.totalLength > $1.totalLength) }
         }
     }
 

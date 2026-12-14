@@ -325,36 +325,7 @@ struct ContentView: View {
             Spacer(minLength: 12)
 
             HStack(spacing: 8) {
-                Menu {
-                    Picker(tr(store.isZH, "Sort By", "排序方式"), selection: $store.sortOrder) {
-                        ForEach(DownloadSortOrder.allCases) { order in
-                            Text(order.title(zh: store.isZH)).tag(order)
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.up.arrow.down")
-                            .font(.system(size: 10.5, weight: .medium))
-                        Text(store.sortOrder.title(zh: store.isZH))
-                            .font(.system(size: 11.5, weight: .medium))
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(FlowPalette.subtleFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(FlowPalette.hairline, lineWidth: 0.6)
-                    )
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .tint(.secondary)
-                .fixedSize()
+                SortMenuButton(store: store)
 
                 QuietIconButton(
                     systemImage: store.density == .comfortable ? "rectangle.grid.1x2" : "list.bullet",
@@ -418,5 +389,94 @@ struct ContentView: View {
         case .disconnected:
             return tr(store.isZH, "Disconnected", "未连接")
         }
+    }
+}
+
+private struct SortMenuButton: View {
+    @Bindable var store: AppStore
+    @State private var isHovered = false
+
+    private var leadingSymbol: String {
+        if store.sortOrder == .defaultOrder {
+            return "arrow.up.arrow.down"
+        }
+        return store.sortAscending ? "arrow.up" : "arrow.down"
+    }
+
+    var body: some View {
+        Menu {
+            ForEach(DownloadSortOrder.allCases) { order in
+                Button {
+                    if store.sortOrder == order {
+                        store.sortAscending.toggle()
+                    } else {
+                        store.sortOrder = order
+                        // Default sensible direction: A→Z for Name, High→Low for Speed/Size/Progress
+                        store.sortAscending = (order == .name)
+                    }
+                } label: {
+                    if store.sortOrder == order {
+                        Label(order.title(zh: store.isZH), systemImage: "checkmark")
+                    } else {
+                        Text(order.title(zh: store.isZH))
+                    }
+                }
+            }
+
+            Divider()
+
+            Button {
+                store.sortAscending = true
+            } label: {
+                if store.sortAscending {
+                    Label(tr(store.isZH, "Ascending", "升序"), systemImage: "checkmark")
+                } else {
+                    Text(tr(store.isZH, "Ascending", "升序"))
+                }
+            }
+
+            Button {
+                store.sortAscending = false
+            } label: {
+                if !store.sortAscending {
+                    Label(tr(store.isZH, "Descending", "降序"), systemImage: "checkmark")
+                } else {
+                    Text(tr(store.isZH, "Descending", "降序"))
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: leadingSymbol)
+                    .font(.system(size: 10, weight: .semibold))
+                Text(store.sortOrder.title(zh: store.isZH))
+                    .font(.system(size: 11.5, weight: .medium))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .foregroundStyle(isHovered ? .primary : .secondary)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(
+                isHovered ? FlowPalette.hoverFill : FlowPalette.subtleFill,
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(isHovered ? Color.primary.opacity(0.14) : FlowPalette.hairline, lineWidth: 0.65)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .tint(.secondary)
+        .fixedSize()
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.12)) {
+                isHovered = hovering
+            }
+        }
+        .help(tr(store.isZH, "Sort Downloads", "排序方式"))
     }
 }
