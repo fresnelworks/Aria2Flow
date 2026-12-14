@@ -8,7 +8,10 @@ struct Aria2FlowApp: App {
     var body: some Scene {
         WindowGroup("Aria2Flow", id: "main") {
             ContentView(store: store)
-                .frame(minWidth: 820, minHeight: 520)
+                .frame(
+                    minWidth: store.viewMode == .minimal ? 560 : 860,
+                    minHeight: store.viewMode == .minimal ? 380 : 540
+                )
                 .onAppear {
                     store.bootstrap()
                 }
@@ -16,7 +19,8 @@ struct Aria2FlowApp: App {
                     store.handleExternalURLs([url])
                 }
         }
-        .defaultSize(width: 1120, height: 700)
+        .windowToolbarStyle(.unified(showsTitle: true))
+        .defaultSize(width: 720, height: 500)
         .commands {
             CommandGroup(after: .appInfo) {
                 if store.updater.isAvailable {
@@ -65,8 +69,17 @@ struct Aria2FlowApp: App {
 
                 Divider()
 
+                Button(tr(store.isZH, "Toggle Minimal / Full Mode", "切换极简 / 完整模式")) {
+                    withAnimation(FlowMotion.smooth) {
+                        store.viewMode = store.viewMode == .minimal ? .full : .minimal
+                    }
+                }
+                .keyboardShortcut("\\", modifiers: .command)
+
                 Button(tr(store.isZH, "Toggle Inspector", "切换检查器")) {
-                    store.showInspector.toggle()
+                    withAnimation(FlowMotion.smooth) {
+                        store.showInspector.toggle()
+                    }
                 }
                 .keyboardShortcut("i", modifiers: [.command, .option])
             }
@@ -76,7 +89,7 @@ struct Aria2FlowApp: App {
             MenuBarView(store: store)
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: "arrow.down.circle.fill")
+                Image(systemName: "arrow.down.circle")
                 if store.globalStat.downloadSpeed > 0 {
                     Text(ByteFormatting.compactSpeed(store.globalStat.downloadSpeed))
                         .monospacedDigit()

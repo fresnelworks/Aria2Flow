@@ -1,120 +1,21 @@
 import Aria2Core
+import Charts
 import SwiftUI
 
 struct ContentView: View {
     @Bindable var store: AppStore
 
     var body: some View {
-        NavigationSplitView {
-            SidebarView(store: store)
-        } detail: {
-            VStack(spacing: 0) {
-                if let banner = store.bannerMessage {
-                    HStack(spacing: 8) {
-                        Image(systemName: store.bannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                        Text(banner)
-                            .font(.callout)
-                            .lineLimit(2)
-                        Spacer()
-                        Button {
-                            store.bannerMessage = nil
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.caption)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .foregroundStyle(store.bannerIsError ? .red : .green)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background((store.bannerIsError ? Color.red : Color.green).opacity(0.1))
-                    Divider()
-                }
-
-                DownloadListView(store: store)
-
-                Divider()
-                statusBar
-            }
-            .inspector(isPresented: $store.showInspector) {
-                InspectorView(store: store)
+        Group {
+            if store.viewMode == .minimal {
+                minimalShell
+                    .transition(.opacity)
+            } else {
+                fullReviewShell
+                    .transition(.opacity)
             }
         }
-        .navigationTitle(store.selectedProfile.name)
-        .searchable(text: $store.searchQuery, prompt: tr(store.isZH, "Search downloads…", "搜索下载任务…"))
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    store.showAddDownloadSheet = true
-                } label: {
-                    Label(tr(store.isZH, "Add Download", "添加下载"), systemImage: "plus")
-                }
-                .help(tr(store.isZH, "Add URL, Magnet, or Torrent (⌘N)", "添加链接、磁力链或种子 (⌘N)"))
-
-                Button {
-                    Task { await store.resumeTasks(store.selectedTasks) }
-                } label: {
-                    Label(tr(store.isZH, "Resume", "继续"), systemImage: "play.fill")
-                }
-                .disabled(!store.selectedTasks.contains(where: { $0.status == .paused }))
-                .help(tr(store.isZH, "Resume selected", "继续选中任务"))
-
-                Button {
-                    Task { await store.pauseTasks(store.selectedTasks) }
-                } label: {
-                    Label(tr(store.isZH, "Pause", "暂停"), systemImage: "pause.fill")
-                }
-                .disabled(!store.selectedTasks.contains(where: { $0.status == .active || $0.status == .waiting }))
-                .help(tr(store.isZH, "Pause selected", "暂停选中任务"))
-
-                Button {
-                    Task { await store.removeTasks(store.selectedTasks) }
-                } label: {
-                    Label(tr(store.isZH, "Remove", "移除"), systemImage: "trash")
-                }
-                .disabled(store.selectedTasks.isEmpty)
-                .help(tr(store.isZH, "Remove selected", "移除选中任务"))
-            }
-
-            ToolbarItemGroup(placement: .automatic) {
-                Menu {
-                    Picker(tr(store.isZH, "Sort By", "排序方式"), selection: $store.sortOrder) {
-                        ForEach(DownloadSortOrder.allCases) { order in
-                            Text(order.title(zh: store.isZH)).tag(order)
-                        }
-                    }
-
-                    Divider()
-
-                    Picker(tr(store.isZH, "Row Density", "列表密度"), selection: $store.density) {
-                        ForEach(ListDensity.allCases) { d in
-                            Text(d.title(zh: store.isZH)).tag(d)
-                        }
-                    }
-
-                    Divider()
-
-                    Button(tr(store.isZH, "Pause All", "全部暂停")) {
-                        Task { await store.pauseAll() }
-                    }
-                    Button(tr(store.isZH, "Resume All", "全部继续")) {
-                        Task { await store.resumeAll() }
-                    }
-                    Button(tr(store.isZH, "Clear Completed / Stopped", "清理已完成与已停止")) {
-                        Task { await store.purgeStopped() }
-                    }
-                } label: {
-                    Label(tr(store.isZH, "Actions", "更多操作"), systemImage: "ellipsis.circle")
-                }
-
-                Button {
-                    store.showInspector.toggle()
-                } label: {
-                    Label(tr(store.isZH, "Inspector", "检查器"), systemImage: "sidebar.trailing")
-                }
-                .help(tr(store.isZH, "Toggle Inspector (⌘⌥I)", "切换检查器 (⌘⌥I)"))
-            }
-        }
+        .animation(FlowMotion.smooth, value: store.viewMode)
         .sheet(isPresented: $store.showAddDownloadSheet) {
             AddDownloadSheet(store: store)
         }
@@ -123,44 +24,318 @@ struct ContentView: View {
         }
     }
 
-    private var statusBar: some View {
-        HStack(spacing: 12) {
+    // MARK: - Minimal Mode Shell (Default)
+
+    private var minimalShell: some View {
+        MinimalView(store: store)
+            .navigationTitle("Aria2Flow")
+            .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    serverMenuPill
+                }
+
+                ToolbarItemGroup(placement: .automatic) {
+                    modeToggleButton
+                }
+            }
+    }
+
+    // MARK: - Full Review Mode Shell
+
+    private var fullReviewShell: some View {
+        NavigationSplitView {
+            SidebarView(store: store)
+        } detail: {
+            ZStack(alignment: .bottom) {
+                VStack(spacing: 0) {
+                    throughputHeroHeader
+                    Divider().opacity(0.5)
+
+                    DownloadListView(store: store)
+
+                    Divider().opacity(0.5)
+                    statusBar
+                }
+
+                if let banner = store.bannerMessage {
+                    FloatingToastView(
+                        message: banner,
+                        isError: store.bannerIsError,
+                        onDismiss: {
+                            withAnimation(FlowMotion.snappy) {
+                                store.bannerMessage = nil
+                            }
+                        }
+                    )
+                    .padding(.bottom, 42)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(FlowMotion.snappy, value: store.bannerMessage)
+            .inspector(isPresented: $store.showInspector) {
+                InspectorView(store: store)
+            }
+        }
+        .navigationTitle(store.selectedProfile.name)
+        .searchable(text: $store.searchQuery, prompt: tr(store.isZH, "Filter downloads…", "筛选下载任务…"))
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    store.showAddDownloadSheet = true
+                } label: {
+                    Label(tr(store.isZH, "Add", "添加"), systemImage: "plus")
+                }
+                .help(tr(store.isZH, "Add URL, Magnet, or Torrent (⌘N)", "添加链接、磁力链或种子 (⌘N)"))
+
+                Button {
+                    Task { await store.togglePauseSelected() }
+                } label: {
+                    let willResume = !store.selectedTasks.isEmpty
+                        && !store.selectedTasks.contains(where: { $0.status == .active || $0.status == .waiting })
+                    Label(
+                        willResume ? tr(store.isZH, "Resume", "继续") : tr(store.isZH, "Pause", "暂停"),
+                        systemImage: willResume ? "play" : "pause"
+                    )
+                }
+                .disabled(store.selectedTasks.isEmpty)
+                .help(tr(store.isZH, "Pause / Resume Selected (⌘P)", "暂停 / 继续选中项 (⌘P)"))
+
+                Button {
+                    Task { await store.removeTasks(store.selectedTasks) }
+                } label: {
+                    Label(tr(store.isZH, "Remove", "移除"), systemImage: "trash")
+                }
+                .disabled(store.selectedTasks.isEmpty)
+                .help(tr(store.isZH, "Remove Selected", "移除选中项"))
+            }
+
+            ToolbarItemGroup(placement: .automatic) {
+                modeToggleButton
+
+                Menu {
+                    Button(tr(store.isZH, "Pause All", "全部暂停")) {
+                        Task { await store.pauseAll() }
+                    }
+                    Button(tr(store.isZH, "Resume All", "全部继续")) {
+                        Task { await store.resumeAll() }
+                    }
+                    Divider()
+                    Button(tr(store.isZH, "Clear Completed / Stopped", "清理已完成与已停止")) {
+                        Task { await store.purgeStopped() }
+                    }
+                    Divider()
+                    Button(tr(store.isZH, "Refresh Now", "立即刷新")) {
+                        Task { await store.refreshNow() }
+                    }
+                } label: {
+                    Label(tr(store.isZH, "More", "更多"), systemImage: "ellipsis.circle")
+                }
+
+                Button {
+                    withAnimation(FlowMotion.smooth) {
+                        store.showInspector.toggle()
+                    }
+                } label: {
+                    Label(tr(store.isZH, "Inspector", "检查器"), systemImage: "sidebar.trailing")
+                }
+                .help(tr(store.isZH, "Toggle Inspector (⌘⌥I)", "切换检查器 (⌘⌥I)"))
+            }
+        }
+    }
+
+    // MARK: - Shared Controls
+
+    private var modeToggleButton: some View {
+        Button {
+            withAnimation(FlowMotion.smooth) {
+                store.viewMode = store.viewMode == .minimal ? .full : .minimal
+            }
+        } label: {
+            Label(
+                store.viewMode == .minimal
+                    ? tr(store.isZH, "Full View", "完整视图")
+                    : tr(store.isZH, "Minimal", "极简视图"),
+                systemImage: store.viewMode == .minimal ? "rectangle.split.3x1" : "rectangle"
+            )
+        }
+        .help(tr(store.isZH, "Switch Minimal / Full Review Mode (⌘\\)", "切换极简 / 完整模式 (⌘\\)"))
+    }
+
+    private var serverMenuPill: some View {
+        Menu {
+            ForEach(store.profiles) { profile in
+                Button {
+                    store.selectServer(profile.id)
+                } label: {
+                    HStack {
+                        Text(profile.name)
+                        if profile.id == store.selectedServerID {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+            }
+            Divider()
+            Button(tr(store.isZH, "Edit Current Server…", "编辑当前服务器…")) {
+                store.openEditServerEditor(store.selectedProfile)
+            }
+            Button(tr(store.isZH, "Add Server…", "添加服务器…")) {
+                store.openNewServerEditor()
+            }
+        } label: {
             HStack(spacing: 6) {
                 Circle()
                     .fill(statusDotColor)
-                    .frame(width: 7, height: 7)
-                Text(connectionLabel)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .frame(width: 6.5, height: 6.5)
+                Text(store.selectedProfile.name)
+                    .font(.system(size: 12, weight: .medium))
             }
+        }
+    }
+
+    // MARK: - Full Mode Live Throughput Hero Strip
+
+    private var throughputHeroHeader: some View {
+        HStack(spacing: 18) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tr(store.isZH, "DOWNLOAD", "下载速度"))
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .tracking(0.7)
+                    .foregroundStyle(.tertiary)
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Image(systemName: "arrow.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(store.globalStat.downloadSpeed > 0 ? FlowPalette.accent : .secondary)
+                    Text(ByteFormatting.speed(store.globalStat.downloadSpeed))
+                        .font(.system(size: 17, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(.primary)
+                        .contentTransition(.numericText())
+                        .animation(FlowMotion.snappy, value: store.globalStat.downloadSpeed)
+                }
+            }
+
+            Divider().frame(height: 26).opacity(0.45)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tr(store.isZH, "UPLOAD", "上传速度"))
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .tracking(0.7)
+                    .foregroundStyle(.tertiary)
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(store.globalStat.uploadSpeed > 0 ? FlowPalette.success : .secondary)
+                    Text(ByteFormatting.speed(store.globalStat.uploadSpeed))
+                        .font(.system(size: 17, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(.primary)
+                        .contentTransition(.numericText())
+                        .animation(FlowMotion.snappy, value: store.globalStat.uploadSpeed)
+                }
+            }
+
+            if store.globalSpeedHistory.count >= 2 && store.globalSpeedHistory.contains(where: { $0.downloadBytesPerSec > 0 }) {
+                Chart(store.globalSpeedHistory) { sample in
+                    AreaMark(
+                        x: .value("T", sample.timestamp),
+                        y: .value("Down", sample.downloadBytesPerSec)
+                    )
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [FlowPalette.accent.opacity(0.22), .clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .interpolationMethod(.catmullRom)
+
+                    LineMark(
+                        x: .value("T", sample.timestamp),
+                        y: .value("Down", sample.downloadBytesPerSec)
+                    )
+                    .foregroundStyle(FlowPalette.accent.opacity(0.75))
+                    .lineStyle(StrokeStyle(lineWidth: 1.5))
+                    .interpolationMethod(.catmullRom)
+                }
+                .chartXAxis(.hidden)
+                .chartYAxis(.hidden)
+                .frame(maxWidth: 160, maxHeight: 30)
+                .transition(.opacity)
+            }
+
+            Spacer(minLength: 12)
+
+            HStack(spacing: 8) {
+                Menu {
+                    Picker(tr(store.isZH, "Sort By", "排序方式"), selection: $store.sortOrder) {
+                        ForEach(DownloadSortOrder.allCases) { order in
+                            Text(order.title(zh: store.isZH)).tag(order)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.system(size: 10.5, weight: .medium))
+                        Text(store.sortOrder.title(zh: store.isZH))
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(FlowPalette.subtleFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(FlowPalette.hairline, lineWidth: 0.6)
+                    )
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+
+                QuietIconButton(
+                    systemImage: store.density == .comfortable ? "rectangle.grid.1x2" : "list.bullet",
+                    helpText: tr(store.isZH, "Toggle Row Density", "切换列表密度")
+                ) {
+                    withAnimation(FlowMotion.snappy) {
+                        store.density = store.density == .comfortable ? .compact : .comfortable
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .background(.bar.opacity(0.65))
+    }
+
+    // MARK: - Quiet Bottom Status Bar
+
+    private var statusBar: some View {
+        HStack(spacing: 10) {
+            PulseDot(
+                color: statusDotColor,
+                isPulsing: store.globalStat.numActive > 0 && statusDotColor == FlowPalette.success,
+                size: 6
+            )
+            Text(connectionLabel)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
 
             Spacer()
 
-            HStack(spacing: 14) {
-                Label(ByteFormatting.speed(store.globalStat.downloadSpeed), systemImage: "arrow.down")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(store.globalStat.downloadSpeed > 0 ? .blue : .secondary)
-
-                Label(ByteFormatting.speed(store.globalStat.uploadSpeed), systemImage: "arrow.up")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(store.globalStat.uploadSpeed > 0 ? .green : .secondary)
-
-                Text("\(store.globalStat.numActive) \(tr(store.isZH, "active", "进行中"))")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
+            Text("\(store.filteredTasks.count) \(tr(store.isZH, "items", "项")) · \(store.globalStat.numActive) \(tr(store.isZH, "active", "进行中"))")
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(.tertiary)
+                .contentTransition(.numericText())
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 14)
         .padding(.vertical, 6)
-        .background(.bar)
+        .background(.bar.opacity(0.8))
     }
 
     private var statusDotColor: Color {
         switch store.connectionState {
-        case .connected: return .green
-        case .connecting: return .orange
-        case .error: return .red
+        case .connected: return FlowPalette.success
+        case .connecting: return FlowPalette.warning
+        case .error: return FlowPalette.danger
         case .disconnected: return .secondary
         }
     }
@@ -169,11 +344,11 @@ struct ContentView: View {
         switch store.connectionState {
         case .connected(let transport, let version):
             let verPart = version.isEmpty ? "" : " · aria2 \(version)"
-            return "\(store.selectedProfile.name) (\(transport.rawValue)\(verPart))"
+            return "\(store.selectedProfile.name) · \(transport.rawValue)\(verPart)"
         case .connecting:
             return "\(store.selectedProfile.name) · \(tr(store.isZH, "Connecting…", "连接中…"))"
-        case .error(let msg):
-            return "\(store.selectedProfile.name) · \(msg)"
+        case .error:
+            return "\(store.selectedProfile.name) · \(tr(store.isZH, "Disconnected", "未连接"))"
         case .disconnected:
             return tr(store.isZH, "Disconnected", "未连接")
         }

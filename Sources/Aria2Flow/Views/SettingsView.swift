@@ -36,6 +36,11 @@ private struct GeneralSettingsTab: View {
     var body: some View {
         Form {
             Section(tr(store.isZH, "Appearance & Language", "外观与语言")) {
+                Picker(tr(store.isZH, "Default View Mode", "默认视图模式"), selection: $store.viewMode) {
+                    ForEach(AppViewMode.allCases) { mode in
+                        Text(mode.title(zh: store.isZH)).tag(mode)
+                    }
+                }
                 Picker(tr(store.isZH, "Language", "界面语言"), selection: $store.language) {
                     ForEach(AppLanguage.allCases) { lang in
                         Text(lang.label(zh: store.isZH)).tag(lang)

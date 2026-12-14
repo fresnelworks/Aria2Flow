@@ -9,114 +9,219 @@ struct DownloadListView: View {
     var body: some View {
         Group {
             if case .error(let message) = store.connectionState, store.tasks.isEmpty {
-                connectionErrorView(message: message)
+                connectionErrorHero(message: message)
             } else if store.filteredTasks.isEmpty {
-                emptyStateView
+                emptyStateHero
             } else {
-                List(selection: $store.selectedTaskIDs) {
-                    ForEach(store.filteredTasks) { task in
-                        DownloadRowView(
-                            task: task,
-                            density: store.density,
-                            zh: store.isZH,
-                            onPause: { Task { await store.pauseTasks([task]) } },
-                            onResume: { Task { await store.resumeTasks([task]) } },
-                            onRetry: { Task { await store.retryTask(task) } },
-                            onReveal: { store.revealInFinder(task) },
-                            canReveal: store.localURL(for: task) != nil
-                        )
-                        .tag(task.gid)
-                        .contextMenu {
-                            taskContextMenu(for: task)
+                ScrollView {
+                    LazyVStack(spacing: store.density == .comfortable ? 8 : 4) {
+                        ForEach(store.filteredTasks) { task in
+                            let isSelected = store.selectedTaskIDs.contains(task.gid)
+                            DownloadCardRow(
+                                task: task,
+                                density: store.density,
+                                isSelected: isSelected,
+                                zh: store.isZH,
+                                canReveal: store.localURL(for: task) != nil,
+                                onSelect: { multi in
+                                    handleSelection(gid: task.gid, additive: multi)
+                                },
+                                onPause: { Task { await store.pauseTasks([task]) } },
+                                onResume: { Task { await store.resumeTasks([task]) } },
+                                onRetry: { Task { await store.retryTask(task) } },
+                                onReveal: { store.revealInFinder(task) },
+                                onRemove: { Task { await store.removeTasks([task]) } }
+                            )
+                            .contextMenu {
+                                taskContextMenu(for: task)
+                            }
+                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
                         }
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .animation(FlowMotion.snappy, value: store.filteredTasks.map(\.gid))
                 }
-                .listStyle(.inset(alternatesRowBackgrounds: true))
-                .onChange(of: store.selectedTaskIDs) { _, _ in
-                    if let primary = store.primarySelectedTask {
-                        Task { await store.refreshInspectorIfNeeded(for: primary, force: true) }
+                .onTapGesture {
+                    withAnimation(FlowMotion.gentle) {
+                        store.selectedTaskIDs.removeAll()
                     }
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay {
             if isDropTargeted {
-                RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                    .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-                    .overlay {
-                        VStack(spacing: 8) {
-                            Image(systemName: "arrow.down.doc.fill")
-                                .font(.system(size: 32))
-                                .foregroundStyle(Color.accentColor)
-                            Text(tr(store.isZH, "Drop .torrent, .metalink, or URLs to add", "拖放 .torrent、.metalink 或链接以添加下载"))
-                                .font(.headline)
-                        }
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(FlowPalette.accent, style: StrokeStyle(lineWidth: 1.75, dash: [7, 5]))
+                    VStack(spacing: 10) {
+                        Image(systemName: "arrow.down.circle")
+                            .font(.system(size: 34, weight: .light))
+                            .foregroundStyle(FlowPalette.accent)
+                        Text(tr(store.isZH, "Drop links, .torrent, or .metalink to start", "拖放链接、.torrent 或 .metalink 开始下载"))
+                            .font(.headline)
                     }
-                    .padding(12)
+                }
+                .padding(16)
+                .transition(.opacity.combined(with: .scale(scale: 0.97)))
             }
         }
+        .animation(FlowMotion.snappy, value: isDropTargeted)
         .onDrop(of: [.fileURL, .url, .plainText], isTargeted: $isDropTargeted) { providers in
             handleDrop(providers: providers)
         }
     }
 
-    private func connectionErrorView(message: String) -> some View {
-        ContentUnavailableView {
-            Label(tr(store.isZH, "Unable to Connect to aria2", "无法连接到 aria2 服务器"), systemImage: "wifi.exclamationmark")
-        } description: {
-            Text(message)
-                .frame(maxWidth: 420)
-        } actions: {
+    private func handleSelection(gid: String, additive: Bool) {
+        withAnimation(FlowMotion.snappy) {
+            if additive {
+                if store.selectedTaskIDs.contains(gid) {
+                    store.selectedTaskIDs.remove(gid)
+                } else {
+                    store.selectedTaskIDs.insert(gid)
+                }
+            } else {
+                store.selectedTaskIDs = [gid]
+                if !store.showInspector {
+                    store.showInspector = true
+                }
+            }
+        }
+        if let primary = store.primarySelectedTask {
+            Task { await store.refreshInspectorIfNeeded(for: primary, force: true) }
+        }
+    }
+
+    // MARK: - Crafted Onboarding / Empty / Error States
+
+    private func connectionErrorHero(message: String) -> some View {
+        VStack(spacing: 18) {
+            AppIconMarkView(size: 68)
+
+            VStack(spacing: 6) {
+                Text(tr(store.isZH, "Connect to an aria2 Server", "连接到 aria2 服务器"))
+                    .font(.title3.weight(.semibold))
+                Text(message)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 380)
+            }
+
             HStack(spacing: 10) {
-                Button(tr(store.isZH, "Retry", "重试连接")) {
+                Button {
+                    store.openNewServerEditor()
+                } label: {
+                    Label(tr(store.isZH, "Add Remote HTTPS Server", "添加远程 HTTPS 服务器"), systemImage: "lock.shield")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(
+                            LinearGradient(
+                                colors: [FlowPalette.accentCyan.opacity(0.95), FlowPalette.accent],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(.white.opacity(0.22), lineWidth: 0.75)
+                        )
+                        .shadow(color: FlowPalette.accent.opacity(0.32), radius: 8, y: 3)
+                }
+                .buttonStyle(ScalePressButtonStyle())
+
+                Button(tr(store.isZH, "Retry", "重试")) {
                     Task { await store.connect(to: store.selectedServerID) }
                 }
-                .buttonStyle(.borderedProminent)
-
-                Button(tr(store.isZH, "Edit Server…", "编辑服务器…")) {
-                    store.openEditServerEditor(store.selectedProfile)
-                }
                 .buttonStyle(.bordered)
+                .controlSize(.large)
 
                 if store.selectedProfile.isLocalManaged {
                     Button(tr(store.isZH, "Start Local aria2c", "启动本地 aria2c")) {
                         Task { await store.startLocalDaemon() }
                     }
                     .buttonStyle(.bordered)
+                    .controlSize(.large)
                 }
             }
         }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var emptyStateView: some View {
-        ContentUnavailableView {
-            Label(
-                store.searchQuery.isEmpty
-                    ? tr(store.isZH, "No Downloads", "暂无下载任务")
-                    : tr(store.isZH, "No Matching Downloads", "没有匹配的下载任务"),
-                systemImage: store.searchQuery.isEmpty ? "arrow.down.circle" : "magnifyingglass"
-            )
-        } description: {
-            Text(
-                store.searchQuery.isEmpty
-                    ? tr(store.isZH, "Click Add Download (⌘N) or drop a .torrent / URL anywhere here.", "点击「添加下载」(⌘N) 或直接拖放 .torrent / 链接到此处。")
-                    : tr(store.isZH, "Try a different search keyword or filter.", "请尝试更换搜索关键词或筛选条件。")
-            )
-        } actions: {
+    private var emptyStateHero: some View {
+        VStack(spacing: 16) {
             if store.searchQuery.isEmpty {
-                Button(tr(store.isZH, "Add Download…", "添加下载…")) {
-                    store.showAddDownloadSheet = true
-                }
-                .buttonStyle(.borderedProminent)
+                AppIconMarkView(size: 64)
             } else {
-                Button(tr(store.isZH, "Clear Search", "清除搜索")) {
-                    store.searchQuery = ""
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 32, weight: .light))
+                    .foregroundStyle(.tertiary)
+            }
+
+            VStack(spacing: 5) {
+                Text(
+                    store.searchQuery.isEmpty
+                        ? tr(store.isZH, "Ready to Download", "准备就绪")
+                        : tr(store.isZH, "No Matching Downloads", "没有匹配的下载任务")
+                )
+                .font(.title3.weight(.semibold))
+
+                Text(
+                    store.searchQuery.isEmpty
+                        ? tr(store.isZH, "Press ⌘N to add URLs or drop a .torrent file anywhere here.", "按 ⌘N 添加下载链接，或直接将 .torrent 文件拖放到此处。")
+                        : tr(store.isZH, "Try adjusting your search query or switching views.", "请尝试调整搜索词或切换侧边栏视图。")
+                )
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 360)
+            }
+
+            if store.searchQuery.isEmpty {
+                Button {
+                    store.showAddDownloadSheet = true
+                } label: {
+                    Label(tr(store.isZH, "Add Download", "添加下载"), systemImage: "plus")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(
+                            LinearGradient(
+                                colors: [FlowPalette.accentCyan.opacity(0.95), FlowPalette.accent],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(.white.opacity(0.22), lineWidth: 0.75)
+                        )
+                        .shadow(color: FlowPalette.accent.opacity(0.32), radius: 8, y: 3)
+                }
+                .buttonStyle(ScalePressButtonStyle())
+            } else {
+                Button(tr(store.isZH, "Clear Filter", "清除筛选")) {
+                    withAnimation(FlowMotion.snappy) {
+                        store.searchQuery = ""
+                    }
                 }
                 .buttonStyle(.bordered)
             }
         }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+
+    // MARK: - Context Menu
 
     @ViewBuilder
     private func taskContextMenu(for task: DownloadTask) -> some View {
@@ -161,6 +266,8 @@ struct DownloadListView: View {
         }
     }
 
+    // MARK: - Drag & Drop
+
     private func handleDrop(providers: [NSItemProvider]) -> Bool {
         var matched = false
         for provider in providers {
@@ -169,21 +276,15 @@ struct DownloadListView: View {
                 provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
                     guard let data = item as? Data,
                           let url = URL(dataRepresentation: data, relativeTo: nil) else { return }
-                    Task { @MainActor in
-                        store.handleExternalURLs([url])
-                    }
+                    Task { @MainActor in store.handleExternalURLs([url]) }
                 }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
                 matched = true
                 provider.loadItem(forTypeIdentifier: UTType.url.identifier, options: nil) { item, _ in
                     if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
-                        Task { @MainActor in
-                            store.handleExternalURLs([url])
-                        }
+                        Task { @MainActor in store.handleExternalURLs([url]) }
                     } else if let url = item as? URL {
-                        Task { @MainActor in
-                            store.handleExternalURLs([url])
-                        }
+                        Task { @MainActor in store.handleExternalURLs([url]) }
                     }
                 }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
@@ -194,9 +295,7 @@ struct DownloadListView: View {
                             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                             .compactMap { URL(string: $0) }
                         if !urls.isEmpty {
-                            Task { @MainActor in
-                                store.handleExternalURLs(urls)
-                            }
+                            Task { @MainActor in store.handleExternalURLs(urls) }
                         }
                     }
                 }
@@ -206,188 +305,236 @@ struct DownloadListView: View {
     }
 }
 
-private struct DownloadRowView: View {
+// MARK: - Crafted Download Card Row
+
+private struct DownloadCardRow: View {
     let task: DownloadTask
     let density: ListDensity
+    let isSelected: Bool
     let zh: Bool
+    let canReveal: Bool
+    let onSelect: (Bool) -> Void
     let onPause: () -> Void
     let onResume: () -> Void
     let onRetry: () -> Void
     let onReveal: () -> Void
-    let canReveal: Bool
+    let onRemove: () -> Void
+
+    @State private var isHovered = false
+
+    private var tint: Color {
+        FlowPalette.statusColor(task.status, isSeeder: task.isSeeder)
+    }
 
     var body: some View {
-        if density == .compact {
-            compactRow
-        } else {
-            comfortableRow
+        Group {
+            if density == .compact {
+                compactContent
+            } else {
+                comfortableContent
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, density == .comfortable ? 11 : 7)
+        .background(cardBackground, in: RoundedRectangle(cornerRadius: density == .comfortable ? 11 : 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: density == .comfortable ? 11 : 8, style: .continuous)
+                .strokeBorder(borderColor, lineWidth: isSelected ? 1.2 : 0.7)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            let cmdPressed = NSEvent.modifierFlags.contains(.command)
+            onSelect(cmdPressed)
+        }
+        .onHover { hovering in
+            withAnimation(FlowMotion.gentle) {
+                isHovered = hovering
+            }
         }
     }
 
-    private var comfortableRow: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 8) {
-                Image(systemName: statusIcon)
-                    .foregroundStyle(statusColor)
-                    .frame(width: 16)
+    private var cardBackground: Color {
+        if isSelected {
+            return FlowPalette.accent.opacity(0.09)
+        }
+        if isHovered {
+            return FlowPalette.hoverFill
+        }
+        return FlowPalette.subtleFill
+    }
+
+    private var borderColor: Color {
+        if isSelected {
+            return FlowPalette.accent.opacity(0.45)
+        }
+        if isHovered {
+            return Color.primary.opacity(0.12)
+        }
+        return FlowPalette.hairline
+    }
+
+    private var comfortableContent: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 10) {
+                // Single subtle status indicator dot (no noisy rainbow icon pack)
+                PulseDot(
+                    color: tint,
+                    isPulsing: task.status == .active && task.downloadSpeed > 0,
+                    size: 7
+                )
 
                 Text(task.displayName)
-                    .font(.body.weight(.medium))
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.middle)
 
-                Spacer(minLength: 8)
-
-                if task.status == .active {
-                    Text(ByteFormatting.speed(task.downloadSpeed))
-                        .font(.callout.monospacedDigit().weight(.medium))
-                        .foregroundStyle(.blue)
-                    if task.uploadSpeed > 0 {
-                        Text("↑ \(ByteFormatting.compactSpeed(task.uploadSpeed))")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.green)
-                    }
-                } else {
-                    statusBadge
+                if task.isBitTorrent {
+                    Text("BT")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Color.primary.opacity(0.07), in: Capsule())
                 }
 
-                inlineActionButton
+                Spacer(minLength: 8)
+
+                // Hover-revealed quiet monochrome controls
+                if isHovered || isSelected {
+                    hoverActionCluster
+                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                }
+
+                // Right-aligned live rate or quiet state text
+                if task.status == .active {
+                    Text(ByteFormatting.speed(task.downloadSpeed))
+                        .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(FlowPalette.accent)
+                        .contentTransition(.numericText())
+                } else {
+                    Text(localizedStatus)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(task.status.isFailed ? FlowPalette.danger : .secondary)
+                }
             }
 
-            HStack(spacing: 10) {
-                ProgressView(value: task.progress)
-                    .progressViewStyle(.linear)
-                    .tint(progressTint)
+            // Custom luminous progress track
+            FlowProgressBar(
+                progress: task.progress,
+                tint: tint,
+                isActive: task.status == .active,
+                height: 4.5
+            )
 
-                Text(String(format: "%.0f%%", task.progress * 100))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(width: 36, alignment: .trailing)
-            }
-
+            // Secondary metadata row
             HStack(spacing: 8) {
                 Text("\(ByteFormatting.bytes(task.completedLength)) / \(task.totalLength > 0 ? ByteFormatting.bytes(task.totalLength) : "—")")
-                    .font(.caption.monospacedDigit())
+                    .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(.secondary)
 
+                Text("·")
+                    .foregroundStyle(.quaternary)
+
+                Text(String(format: "%.0f%%", task.progress * 100))
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
+
                 if task.status == .active {
-                    Text("·")
-                        .foregroundStyle(.tertiary)
-                    Text("\(tr(zh, "ETA", "剩余")) \(ByteFormatting.eta(task.etaSeconds))")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                    if let eta = task.etaSeconds {
+                        Text("·")
+                            .foregroundStyle(.quaternary)
+                        Text(ByteFormatting.eta(eta))
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
 
                     if task.connections > 0 {
                         Text("·")
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.quaternary)
                         Text(task.isBitTorrent
                              ? "\(task.connections) \(tr(zh, "peers", "节点"))"
                              : "\(task.connections) \(tr(zh, "conn", "连接"))")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(.tertiary)
+                    }
+
+                    if task.uploadSpeed > 0 {
+                        Text("· ↑ \(ByteFormatting.compactSpeed(task.uploadSpeed))")
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(.tertiary)
                     }
                 }
 
-                if task.isBitTorrent {
-                    Text("BT")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.purple)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Color.purple.opacity(0.12), in: Capsule())
-                }
-
                 if let errMsg = task.errorMessage, task.status.isFailed {
-                    Text(errMsg)
-                        .font(.caption)
-                        .foregroundStyle(.red)
+                    Text("· \(errMsg)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(FlowPalette.danger)
                         .lineLimit(1)
                 }
 
                 Spacer()
             }
         }
-        .padding(.vertical, 5)
     }
 
-    private var compactRow: some View {
+    private var compactContent: some View {
         HStack(spacing: 10) {
-            Image(systemName: statusIcon)
-                .foregroundStyle(statusColor)
-                .frame(width: 14)
+            Circle()
+                .fill(tint)
+                .frame(width: 6.5, height: 6.5)
 
             Text(task.displayName)
-                .font(.callout)
+                .font(.system(size: 12.5, weight: .medium))
                 .lineLimit(1)
                 .truncationMode(.middle)
 
             Spacer(minLength: 8)
 
-            ProgressView(value: task.progress)
-                .progressViewStyle(.linear)
-                .tint(progressTint)
-                .frame(width: 90)
+            if isHovered || isSelected {
+                hoverActionCluster
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+            }
+
+            FlowProgressBar(
+                progress: task.progress,
+                tint: tint,
+                isActive: task.status == .active,
+                height: 4
+            )
+            .frame(width: 84)
 
             Text(String(format: "%3.0f%%", task.progress * 100))
-                .font(.caption.monospacedDigit())
+                .font(.system(size: 11).monospacedDigit())
                 .foregroundStyle(.secondary)
-                .frame(width: 36, alignment: .trailing)
+                .frame(width: 34, alignment: .trailing)
 
             Text(task.status == .active ? ByteFormatting.compactSpeed(task.downloadSpeed) : localizedStatus)
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(task.status == .active ? .blue : .secondary)
+                .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                .foregroundStyle(task.status == .active ? FlowPalette.accent : .secondary)
                 .frame(width: 72, alignment: .trailing)
-
-            inlineActionButton
         }
-        .padding(.vertical, 2)
     }
 
-    @ViewBuilder
-    private var inlineActionButton: some View {
-        switch task.status {
-        case .active, .waiting:
-            Button(action: onPause) {
-                Image(systemName: "pause.fill")
-                    .font(.caption)
-            }
-            .buttonStyle(.borderless)
-            .help(tr(zh, "Pause", "暂停"))
-
-        case .paused:
-            Button(action: onResume) {
-                Image(systemName: "play.fill")
-                    .font(.caption)
-            }
-            .buttonStyle(.borderless)
-            .help(tr(zh, "Resume", "继续"))
-
-        case .error, .removed:
-            if task.primaryURI != nil {
-                Button(tr(zh, "Retry", "重试"), action: onRetry)
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-            }
-
-        case .complete:
-            if canReveal {
-                Button(action: onReveal) {
-                    Image(systemName: "folder")
-                        .font(.caption)
+    private var hoverActionCluster: some View {
+        HStack(spacing: 2) {
+            switch task.status {
+            case .active, .waiting:
+                QuietIconButton(systemImage: "pause.fill", helpText: tr(zh, "Pause", "暂停"), action: onPause)
+            case .paused:
+                QuietIconButton(systemImage: "play.fill", helpText: tr(zh, "Resume", "继续"), action: onResume)
+            case .error, .removed:
+                if task.primaryURI != nil {
+                    QuietIconButton(systemImage: "arrow.clockwise", helpText: tr(zh, "Retry", "重试"), action: onRetry)
                 }
-                .buttonStyle(.borderless)
-                .help(tr(zh, "Reveal in Finder", "在访达中显示"))
+            case .complete:
+                if canReveal {
+                    QuietIconButton(systemImage: "folder", helpText: tr(zh, "Reveal in Finder", "在访达中显示"), action: onReveal)
+                }
             }
+            QuietIconButton(systemImage: "xmark", helpText: tr(zh, "Remove", "移除"), roleColor: FlowPalette.danger, action: onRemove)
         }
-    }
-
-    private var statusBadge: some View {
-        Text(localizedStatus)
-            .font(.caption2.weight(.medium))
-            .foregroundStyle(statusColor)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(statusColor.opacity(0.12), in: Capsule())
     }
 
     private var localizedStatus: String {
@@ -396,37 +543,8 @@ private struct DownloadRowView: View {
         case .waiting: return tr(zh, "Waiting", "等待中")
         case .paused: return tr(zh, "Paused", "已暂停")
         case .complete: return tr(zh, "Completed", "已完成")
-        case .error: return tr(zh, "Error", "失败")
+        case .error: return tr(zh, "Failed", "失败")
         case .removed: return tr(zh, "Removed", "已移除")
-        }
-    }
-
-    private var statusIcon: String {
-        switch task.status {
-        case .active: return task.isSeeder ? "arrow.up.circle.fill" : "arrow.down.circle.fill"
-        case .waiting: return "clock.fill"
-        case .paused: return "pause.circle.fill"
-        case .complete: return "checkmark.circle.fill"
-        case .error: return "exclamationmark.triangle.fill"
-        case .removed: return "trash.circle.fill"
-        }
-    }
-
-    private var statusColor: Color {
-        switch task.status {
-        case .active: return task.isSeeder ? .green : .blue
-        case .waiting, .paused: return .orange
-        case .complete: return .green
-        case .error, .removed: return .red
-        }
-    }
-
-    private var progressTint: Color {
-        switch task.status {
-        case .active: return task.isSeeder ? .green : .blue
-        case .waiting, .paused: return .orange
-        case .complete: return .green
-        case .error, .removed: return .red
         }
     }
 }

@@ -32,18 +32,18 @@ struct InspectorView: View {
         Group {
             if let task = store.primarySelectedTask {
                 VStack(spacing: 0) {
-                    Picker("", selection: $activeTab) {
-                        ForEach(visibleTabs(for: task)) { tab in
-                            Text(tab.title(zh: store.isZH)).tag(tab)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(10)
+                    SlidingPillControl(
+                        items: visibleTabs(for: task),
+                        selection: $activeTab,
+                        title: { $0.title(zh: store.isZH) }
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
 
-                    Divider()
+                    Divider().opacity(0.5)
 
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 12) {
                             switch activeTab {
                             case .overview:
                                 overviewSection(task)
@@ -56,6 +56,7 @@ struct InspectorView: View {
                             }
                         }
                         .padding(12)
+                        .animation(FlowMotion.snappy, value: activeTab)
                     }
                 }
                 .onChange(of: task.gid) { _, _ in
@@ -73,14 +74,24 @@ struct InspectorView: View {
                     syncFileSelection()
                 }
             } else {
-                ContentUnavailableView {
-                    Label(tr(store.isZH, "No Selection", "未选择任务"), systemImage: "sidebar.trailing")
-                } description: {
-                    Text(tr(store.isZH, "Select a download to inspect speed history, piece map, files, and options.", "选择一个下载任务以查看速度曲线、分片图、文件列表与选项。"))
+                VStack(spacing: 10) {
+                    Image(systemName: "sidebar.trailing")
+                        .font(.system(size: 26, weight: .light))
+                        .foregroundStyle(.tertiary)
+                    Text(tr(store.isZH, "No Selection", "未选择任务"))
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Text(tr(store.isZH, "Select a download to inspect live throughput, pieces, and files.", "选择一个下载任务以查看实时速度、分片与文件详情。"))
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 210)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding()
             }
         }
-        .frame(minWidth: 270, idealWidth: 300, maxWidth: 380)
+        .frame(minWidth: 280, idealWidth: 310, maxWidth: 380)
     }
 
     private func visibleTabs(for task: DownloadTask) -> [InspectorTab] {
@@ -96,27 +107,45 @@ struct InspectorView: View {
 
     @ViewBuilder
     private func overviewSection(_ task: DownloadTask) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        // Title + Progress Card
+        FlowCard {
             Text(task.displayName)
-                .font(.headline)
+                .font(.system(size: 13.5, weight: .semibold))
                 .textSelection(.enabled)
-            Text("GID: \(task.gid)")
-                .font(.caption.monospaced())
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
+
+            HStack {
+                Text("GID \(task.gid)")
+                    .font(.system(size: 10.5).monospaced())
+                    .foregroundStyle(.tertiary)
+                    .textSelection(.enabled)
+                Spacer()
+                Text(String(format: "%.1f%%", task.progress * 100))
+                    .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
+            }
+
+            FlowProgressBar(
+                progress: task.progress,
+                tint: FlowPalette.statusColor(task.status, isSeeder: task.isSeeder),
+                isActive: task.status == .active,
+                height: 5
+            )
         }
 
-        // Speed Sparkline
+        // Throughput Sparkline Card
         let samples = store.taskSpeedHistory[task.gid] ?? []
-        VStack(alignment: .leading, spacing: 6) {
+        FlowCard {
             HStack {
-                Text(tr(store.isZH, "SPEED HISTORY", "实时速度"))
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                Text(tr(store.isZH, "THROUGHPUT", "实时速率"))
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(0.6)
+                    .foregroundStyle(.tertiary)
                 Spacer()
                 Text(ByteFormatting.speed(task.downloadSpeed))
-                    .font(.caption.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(.blue)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(FlowPalette.accent)
+                    .contentTransition(.numericText())
             }
 
             if samples.count >= 2 {
@@ -125,55 +154,64 @@ struct InspectorView: View {
                         x: .value("Time", sample.timestamp),
                         y: .value("Speed", sample.downloadBytesPerSec)
                     )
-                    .foregroundStyle(.blue.opacity(0.2))
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [FlowPalette.accent.opacity(0.28), .clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
                     .interpolationMethod(.catmullRom)
 
                     LineMark(
                         x: .value("Time", sample.timestamp),
                         y: .value("Speed", sample.downloadBytesPerSec)
                     )
-                    .foregroundStyle(.blue)
+                    .foregroundStyle(FlowPalette.accent)
+                    .lineStyle(StrokeStyle(lineWidth: 1.75))
                     .interpolationMethod(.catmullRom)
                 }
                 .chartXAxis(.hidden)
                 .chartYAxis(.hidden)
-                .frame(height: 64)
-                .padding(6)
-                .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+                .frame(height: 62)
             } else {
-                Text(tr(store.isZH, "Waiting for live speed samples…", "等待实时速度采样…"))
+                Text(tr(store.isZH, "Waiting for live transfer data…", "等待实时速率采样…"))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
-                    .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+                    .foregroundStyle(.tertiary)
+                    .frame(height: 36, alignment: .center)
+                    .frame(maxWidth: .infinity)
             }
         }
 
-        // Piece Bitfield Map
+        // Piece Map Card
         if !task.bitfield.isEmpty {
             let buckets = ByteFormatting.bitfieldBuckets(task.bitfield, totalPieces: task.numPieces, bucketCount: 96)
-            VStack(alignment: .leading, spacing: 6) {
+            FlowCard {
                 HStack {
-                    Text(tr(store.isZH, "PIECES", "分片进度"))
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                    Text(tr(store.isZH, "PIECES", "分片分布"))
+                        .font(.system(size: 10, weight: .semibold))
+                        .tracking(0.6)
+                        .foregroundStyle(.tertiary)
                     Spacer()
                     Text("\(task.numPieces) × \(ByteFormatting.bytes(task.pieceLength))")
-                        .font(.caption2.monospacedDigit())
+                        .font(.system(size: 10.5).monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
-                PieceBitfieldView(buckets: buckets)
-                    .frame(height: 28)
+                PieceBitfieldCanvas(buckets: buckets)
+                    .frame(height: 30)
             }
         }
 
-        // Metadata
-        VStack(alignment: .leading, spacing: 8) {
-            metadataRow(tr(store.isZH, "Downloaded", "已下载"), "\(ByteFormatting.bytes(task.completedLength)) / \(ByteFormatting.bytes(task.totalLength))")
-            metadataRow(tr(store.isZH, "Progress", "进度"), String(format: "%.1f%%", task.progress * 100))
+        // Metadata Card
+        FlowCard {
+            Text(tr(store.isZH, "DETAILS", "详细信息"))
+                .font(.system(size: 10, weight: .semibold))
+                .tracking(0.6)
+                .foregroundStyle(.tertiary)
+
+            metadataRow(tr(store.isZH, "Size", "大小"), "\(ByteFormatting.bytes(task.completedLength)) / \(ByteFormatting.bytes(task.totalLength))")
             if task.status == .active {
-                metadataRow(tr(store.isZH, "ETA", "预计剩余"), ByteFormatting.eta(task.etaSeconds))
+                metadataRow(tr(store.isZH, "ETA", "剩余时间"), ByteFormatting.eta(task.etaSeconds))
                 metadataRow(tr(store.isZH, "Connections", "连接数"), "\(task.connections)")
             }
             if task.isBitTorrent {
@@ -189,23 +227,28 @@ struct InspectorView: View {
             if let local = store.localURL(for: task) {
                 metadataRow(tr(store.isZH, "Local Path", "本地路径"), local.path)
             }
-            if let errCode = task.errorCode, let errMsg = task.errorMessage {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(tr(store.isZH, "Error (\(errCode))", "错误 (\(errCode))"))
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.red)
-                    Text(errMsg)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                        .textSelection(.enabled)
-                }
-                .padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
-            }
         }
 
-        // Quick Actions
+        if let errCode = task.errorCode, let errMsg = task.errorMessage {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(tr(store.isZH, "Error \(errCode)", "错误 \(errCode)"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(FlowPalette.danger)
+                Text(errMsg)
+                    .font(.caption)
+                    .foregroundStyle(FlowPalette.danger.opacity(0.9))
+                    .textSelection(.enabled)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(FlowPalette.danger.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(FlowPalette.danger.opacity(0.22), lineWidth: 0.75)
+            )
+        }
+
+        // Actions
         HStack(spacing: 8) {
             if store.localURL(for: task) != nil {
                 Button {
@@ -230,11 +273,12 @@ struct InspectorView: View {
     private func metadataRow(_ label: String, _ value: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Text(label)
-                .font(.caption)
+                .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
-                .frame(width: 82, alignment: .leading)
+                .frame(width: 78, alignment: .leading)
             Text(value)
-                .font(.caption.monospacedDigit())
+                .font(.system(size: 11.5).monospacedDigit())
+                .foregroundStyle(.primary)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -246,15 +290,17 @@ struct InspectorView: View {
     private func filesSection(_ task: DownloadTask) -> some View {
         let files = store.inspectedFiles.isEmpty ? task.files : store.inspectedFiles
         if files.isEmpty {
-            Text(tr(store.isZH, "No files reported yet.", "暂无文件信息。"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            FlowCard {
+                Text(tr(store.isZH, "No files reported yet.", "暂无文件信息。"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         } else {
             if fileSelectionDirty {
                 HStack {
-                    Text(tr(store.isZH, "Selection changed", "文件选择已修改"))
-                        .font(.caption)
-                        .foregroundStyle(.orange)
+                    Text(tr(store.isZH, "Unsaved file selection", "文件选择尚未应用"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(FlowPalette.warning)
                     Spacer()
                     Button(tr(store.isZH, "Apply", "应用")) {
                         Task {
@@ -266,38 +312,44 @@ struct InspectorView: View {
                     .controlSize(.small)
                     .disabled(selectedFileIndices.isEmpty)
                 }
+                .padding(.horizontal, 4)
             }
 
-            ForEach(files) { file in
-                HStack(alignment: .top, spacing: 8) {
-                    Toggle("", isOn: Binding(
-                        get: { selectedFileIndices.contains(file.index) },
-                        set: { checked in
-                            if checked {
-                                selectedFileIndices.insert(file.index)
-                            } else {
-                                selectedFileIndices.remove(file.index)
+            FlowCard(padding: 10) {
+                ForEach(files) { file in
+                    HStack(alignment: .top, spacing: 8) {
+                        Toggle("", isOn: Binding(
+                            get: { selectedFileIndices.contains(file.index) },
+                            set: { checked in
+                                if checked { selectedFileIndices.insert(file.index) }
+                                else { selectedFileIndices.remove(file.index) }
+                                fileSelectionDirty = true
                             }
-                            fileSelectionDirty = true
-                        }
-                    ))
-                    .labelsHidden()
-                    .disabled(task.status.isStopped)
+                        ))
+                        .labelsHidden()
+                        .disabled(task.status.isStopped)
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(file.fileName)
-                            .font(.caption)
-                            .lineLimit(2)
-                        HStack {
-                            ProgressView(value: file.progress)
-                                .progressViewStyle(.linear)
-                            Text(ByteFormatting.bytes(file.length))
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(file.fileName)
+                                .font(.system(size: 12))
+                                .lineLimit(2)
+                            HStack(spacing: 8) {
+                                FlowProgressBar(
+                                    progress: file.progress,
+                                    tint: FlowPalette.accent,
+                                    isActive: false,
+                                    height: 3.5
+                                )
+                                Text(ByteFormatting.bytes(file.length))
+                                    .font(.system(size: 10.5).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
+                    if file.id != files.last?.id {
+                        Divider().opacity(0.4)
+                    }
                 }
-                .padding(.vertical, 2)
             }
         }
     }
@@ -306,13 +358,14 @@ struct InspectorView: View {
 
     @ViewBuilder
     private func peersSection(_ task: DownloadTask) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("\(tr(store.isZH, "Connected Peers", "已连接节点")) (\(store.inspectedPeers.count))")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+        FlowCard {
+            Text("\(tr(store.isZH, "PEERS", "活动节点")) (\(store.inspectedPeers.count))")
+                .font(.system(size: 10, weight: .semibold))
+                .tracking(0.6)
+                .foregroundStyle(.tertiary)
 
             if store.inspectedPeers.isEmpty {
-                Text(tr(store.isZH, "No active peers.", "当前无活动节点。"))
+                Text(tr(store.isZH, "No connected peers.", "当前无活动节点。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
@@ -320,38 +373,41 @@ struct InspectorView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(peer.ip):\(peer.port)")
-                                .font(.caption.monospaced())
+                                .font(.system(size: 11.5).monospaced())
                             if peer.seeder {
                                 Text("Seeder")
-                                    .font(.caption2)
-                                    .foregroundStyle(.green)
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.secondary)
                             }
                         }
                         Spacer()
                         VStack(alignment: .trailing, spacing: 2) {
                             Text("↓ \(ByteFormatting.compactSpeed(peer.downloadSpeed))")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.blue)
+                                .font(.system(size: 10.5).monospacedDigit())
+                                .foregroundStyle(FlowPalette.accent)
                             Text("↑ \(ByteFormatting.compactSpeed(peer.uploadSpeed))")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.green)
+                                .font(.system(size: 10.5).monospacedDigit())
+                                .foregroundStyle(.secondary)
                         }
                     }
-                    .padding(.vertical, 2)
-                    Divider()
+                    if peer.id != store.inspectedPeers.last?.id {
+                        Divider().opacity(0.4)
+                    }
                 }
             }
+        }
 
-            let trackers = task.bittorrent?.announceList.flatMap { $0 } ?? []
-            if !trackers.isEmpty {
-                Text("\(tr(store.isZH, "Trackers", "Tracker 列表")) (\(trackers.count))")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 6)
+        let trackers = task.bittorrent?.announceList.flatMap { $0 } ?? []
+        if !trackers.isEmpty {
+            FlowCard {
+                Text("\(tr(store.isZH, "TRACKERS", "TRACKER 列表")) (\(trackers.count))")
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(0.6)
+                    .foregroundStyle(.tertiary)
 
                 ForEach(trackers, id: \.self) { tracker in
                     Text(tracker)
-                        .font(.caption2.monospaced())
+                        .font(.system(size: 10.5).monospaced())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -361,66 +417,71 @@ struct InspectorView: View {
         }
     }
 
-    // MARK: - Per-Task Options
+    // MARK: - Options
 
     @ViewBuilder
     private func optionsSection(_ task: DownloadTask) -> some View {
         let sortedKeys = store.inspectedOptions.keys.sorted()
         if sortedKeys.isEmpty {
-            Text(tr(store.isZH, "No task options loaded.", "暂无任务选项。"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            FlowCard {
+                Text(tr(store.isZH, "No task options loaded.", "暂无任务选项。"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         } else {
-            ForEach(sortedKeys, id: \.self) { key in
-                let value = store.inspectedOptions[key] ?? ""
-                let def = Aria2OptionCatalog.definition(for: key)
-                let editable = (def?.supportsTaskChange ?? false) && !task.status.isStopped
+            FlowCard(padding: 10) {
+                ForEach(sortedKeys, id: \.self) { key in
+                    let value = store.inspectedOptions[key] ?? ""
+                    let def = Aria2OptionCatalog.definition(for: key)
+                    let editable = (def?.supportsTaskChange ?? false) && !task.status.isStopped
 
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(key)
-                            .font(.caption.monospaced().weight(.medium))
-                        Spacer()
-                        if editable {
-                            Button(tr(store.isZH, "Edit", "编辑")) {
-                                editingOptionKey = key
-                                editingOptionValue = value
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(key)
+                                .font(.system(size: 11.5, weight: .medium).monospaced())
+                            Spacer()
+                            if editable {
+                                Button(tr(store.isZH, "Edit", "编辑")) {
+                                    editingOptionKey = key
+                                    editingOptionValue = value
+                                }
+                                .buttonStyle(.link)
+                                .font(.caption)
                             }
-                            .buttonStyle(.link)
-                            .font(.caption)
+                        }
+
+                        if editingOptionKey == key {
+                            HStack {
+                                TextField("", text: $editingOptionValue)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.caption.monospaced())
+                                Button(tr(store.isZH, "Save", "保存")) {
+                                    let newValue = editingOptionValue
+                                    editingOptionKey = nil
+                                    Task {
+                                        await store.updateTaskOption(gid: task.gid, key: key, value: newValue)
+                                    }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                            }
+                        } else {
+                            Text(value.isEmpty ? "—" : value)
+                                .font(.system(size: 11).monospaced())
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
                         }
                     }
-
-                    if editingOptionKey == key {
-                        HStack {
-                            TextField("", text: $editingOptionValue)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.caption.monospaced())
-                            Button(tr(store.isZH, "Save", "保存")) {
-                                let newValue = editingOptionValue
-                                editingOptionKey = nil
-                                Task {
-                                    await store.updateTaskOption(gid: task.gid, key: key, value: newValue)
-                                }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                        }
-                    } else {
-                        Text(value.isEmpty ? "—" : value)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
+                    if key != sortedKeys.last {
+                        Divider().opacity(0.35)
                     }
                 }
-                .padding(.vertical, 2)
-                Divider()
             }
         }
     }
 }
 
-private struct PieceBitfieldView: View {
+private struct PieceBitfieldCanvas: View {
     let buckets: [Double]
 
     var body: some View {
@@ -430,7 +491,7 @@ private struct PieceBitfieldView: View {
             let rows = max(1, Int(ceil(Double(buckets.count) / Double(cols))))
             let gap: CGFloat = 2
             let cellW = max(2, (size.width - CGFloat(cols - 1) * gap) / CGFloat(cols))
-            let cellH = max(3, (size.height - CGFloat(rows - 1) * gap) / CGFloat(rows))
+            let cellH = max(4, (size.height - CGFloat(rows - 1) * gap) / CGFloat(rows))
 
             for (index, ratio) in buckets.enumerated() {
                 let row = index / cols
@@ -442,12 +503,10 @@ private struct PieceBitfieldView: View {
                     height: cellH
                 )
                 let color: Color = ratio <= 0
-                    ? Color.secondary.opacity(0.2)
-                    : Color.blue.opacity(0.25 + 0.75 * ratio)
-                context.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(color))
+                    ? Color.primary.opacity(0.08)
+                    : FlowPalette.accent.opacity(0.28 + 0.72 * ratio)
+                context.fill(Path(roundedRect: rect, cornerRadius: 2), with: .color(color))
             }
         }
-        .padding(4)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 6))
     }
 }

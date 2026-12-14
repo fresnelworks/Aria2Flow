@@ -10,8 +10,45 @@ guard CommandLine.arguments.count >= 2 else {
 let iconsetURL = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 try FileManager.default.createDirectory(at: iconsetURL, withIntermediateDirectories: true)
 
+/// Apple continuous-curvature macOS squircle path inside `rect`.
+func continuousSquircle(in rect: CGRect, cornerFraction: CGFloat = 0.2237) -> CGPath {
+    let r = rect.width * cornerFraction
+    let path = CGMutablePath()
+    let minX = rect.minX, maxX = rect.maxX, minY = rect.minY, maxY = rect.maxY
+    let k = r * 1.28195
+    let c1 = r * 0.44771
+
+    path.move(to: CGPoint(x: minX + k, y: minY))
+    path.addLine(to: CGPoint(x: maxX - k, y: minY))
+    path.addCurve(
+        to: CGPoint(x: maxX, y: minY + k),
+        control1: CGPoint(x: maxX - c1, y: minY),
+        control2: CGPoint(x: maxX, y: minY + c1)
+    )
+    path.addLine(to: CGPoint(x: maxX, y: maxY - k))
+    path.addCurve(
+        to: CGPoint(x: maxX - k, y: maxY),
+        control1: CGPoint(x: maxX, y: maxY - c1),
+        control2: CGPoint(x: maxX - c1, y: maxY)
+    )
+    path.addLine(to: CGPoint(x: minX + k, y: maxY))
+    path.addCurve(
+        to: CGPoint(x: minX, y: maxY - k),
+        control1: CGPoint(x: minX + c1, y: maxY),
+        control2: CGPoint(x: minX, y: maxY - c1)
+    )
+    path.addLine(to: CGPoint(x: minX, y: minY + k))
+    path.addCurve(
+        to: CGPoint(x: minX + k, y: minY),
+        control1: CGPoint(x: minX, y: minY + c1),
+        control2: CGPoint(x: minX + c1, y: minY)
+    )
+    path.closeSubpath()
+    return path
+}
+
 func renderIcon(size px: Int) -> Data? {
-    let size = CGSize(width: px, height: px)
+    let w = CGFloat(px)
     guard let rep = NSBitmapImageRep(
         bitmapDataPlanes: nil,
         pixelsWide: px,
@@ -30,80 +67,65 @@ func renderIcon(size px: Int) -> Data? {
     guard let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
     NSGraphicsContext.current = ctx
     let cg = ctx.cgContext
+    cg.setShouldAntialias(true)
+    cg.setAllowsAntialiasing(true)
 
-    let inset = size.width * 0.08
-    let rect = CGRect(x: inset, y: inset, width: size.width - inset * 2, height: size.height - inset * 2)
-    let radius = rect.width * 0.225
-    let squircle = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+    // Exact macOS HIG icon safe canvas: 824x824 squircle inside 1024x1024
+    let margin = w * (100.0 / 1024.0)
+    let body = CGRect(x: margin, y: margin, width: w - margin * 2, height: w - margin * 2)
+    let squircle = continuousSquircle(in: body)
 
+    // Single refined matte color: deep Swiss cobalt (#165DFF)
+    let baseColor = NSColor(srgbRed: 0.086, green: 0.365, blue: 1.0, alpha: 1.0).cgColor
+
+    // 1. Subtle macOS drop shadow + solid single-color fill
     cg.saveGState()
-    squircle.addClip()
-
-    // Deep sky-to-ocean macOS gradient
-    let colors = [
-        NSColor(calibratedRed: 0.06, green: 0.56, blue: 0.98, alpha: 1.0).cgColor,
-        NSColor(calibratedRed: 0.07, green: 0.30, blue: 0.85, alpha: 1.0).cgColor,
-        NSColor(calibratedRed: 0.14, green: 0.16, blue: 0.54, alpha: 1.0).cgColor,
-    ] as CFArray
-    let space = CGColorSpaceCreateDeviceRGB()
-    if let grad = CGGradient(colorsSpace: space, colors: colors, locations: [0.0, 0.55, 1.0]) {
-        cg.drawLinearGradient(
-            grad,
-            start: CGPoint(x: rect.minX, y: rect.maxY),
-            end: CGPoint(x: rect.maxX, y: rect.minY),
-            options: []
-        )
-    }
-
-    // Subtle flowing wave ribbon in lower third
-    let wave = NSBezierPath()
-    wave.move(to: CGPoint(x: rect.minX, y: rect.minY + rect.height * 0.30))
-    wave.curve(
-        to: CGPoint(x: rect.maxX, y: rect.minY + rect.height * 0.36),
-        controlPoint1: CGPoint(x: rect.minX + rect.width * 0.35, y: rect.minY + rect.height * 0.46),
-        controlPoint2: CGPoint(x: rect.minX + rect.width * 0.65, y: rect.minY + rect.height * 0.16)
+    cg.setShadow(
+        offset: CGSize(width: 0, height: -w * (10.0 / 1024.0)),
+        blur: w * (22.0 / 1024.0),
+        color: NSColor.black.withAlphaComponent(0.26).cgColor
     )
-    wave.line(to: CGPoint(x: rect.maxX, y: rect.minY))
-    wave.line(to: CGPoint(x: rect.minX, y: rect.minY))
-    wave.close()
-    NSColor.white.withAlphaComponent(0.14).setFill()
-    wave.fill()
-
-    // Crisp downward flow arrow
-    let cx = rect.midX
-    let strokeW = rect.width * 0.088
-    cg.setLineCap(.round)
-    cg.setLineJoin(.round)
-    cg.setLineWidth(strokeW)
-    cg.setStrokeColor(NSColor.white.cgColor)
-
-    // Vertical shaft
-    cg.beginPath()
-    cg.move(to: CGPoint(x: cx, y: rect.minY + rect.height * 0.74))
-    cg.addLine(to: CGPoint(x: cx, y: rect.minY + rect.height * 0.36))
-    cg.strokePath()
-
-    // Chevron head
-    let wing = rect.width * 0.19
-    cg.beginPath()
-    cg.move(to: CGPoint(x: cx - wing, y: rect.minY + rect.height * 0.49))
-    cg.addLine(to: CGPoint(x: cx, y: rect.minY + rect.height * 0.31))
-    cg.addLine(to: CGPoint(x: cx + wing, y: rect.minY + rect.height * 0.49))
-    cg.strokePath()
-
-    // Base tray line
-    let trayHalf = rect.width * 0.24
-    cg.beginPath()
-    cg.move(to: CGPoint(x: cx - trayHalf, y: rect.minY + rect.height * 0.21))
-    cg.addLine(to: CGPoint(x: cx + trayHalf, y: rect.minY + rect.height * 0.21))
-    cg.strokePath()
-
+    cg.addPath(squircle)
+    cg.setFillColor(baseColor)
+    cg.fillPath()
     cg.restoreGState()
 
-    // Subtle glass border highlight
-    NSColor.white.withAlphaComponent(0.22).setStroke()
-    squircle.lineWidth = max(1.0, size.width * 0.008)
-    squircle.stroke()
+    // 2. Simple, iconic centered pure-white geometric downward arrow mark
+    let cx = body.midX
+    let cy = body.midY
+    let s = body.width
+    let strokeW = s * 0.095
+
+    cg.saveGState()
+    cg.setStrokeColor(NSColor.white.cgColor)
+    cg.setLineWidth(strokeW)
+    cg.setLineCap(.round)
+    cg.setLineJoin(.round)
+
+    // Vertical shaft
+    let topY = cy + s * 0.215
+    let tipY = cy - s * 0.145
+    cg.beginPath()
+    cg.move(to: CGPoint(x: cx, y: topY))
+    cg.addLine(to: CGPoint(x: cx, y: tipY))
+    cg.strokePath()
+
+    // Clean 90-degree chevron head
+    let arm = s * 0.175
+    cg.beginPath()
+    cg.move(to: CGPoint(x: cx - arm, y: tipY + arm))
+    cg.addLine(to: CGPoint(x: cx, y: tipY))
+    cg.addLine(to: CGPoint(x: cx + arm, y: tipY + arm))
+    cg.strokePath()
+
+    // Minimalist horizontal anchor bar underneath
+    let barY = cy - s * 0.265
+    let barHalf = s * 0.195
+    cg.beginPath()
+    cg.move(to: CGPoint(x: cx - barHalf, y: barY))
+    cg.addLine(to: CGPoint(x: cx + barHalf, y: barY))
+    cg.strokePath()
+    cg.restoreGState()
 
     return rep.representation(using: .png, properties: [:])
 }

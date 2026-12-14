@@ -11,62 +11,86 @@ struct MenuBarView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 12) {
+            // Header
+            HStack(alignment: .center, spacing: 10) {
+                AppIconMarkView(size: 30)
+
+                VStack(alignment: .leading, spacing: 1) {
                     Text(store.selectedProfile.name)
-                        .font(.headline)
-                    HStack(spacing: 8) {
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                    HStack(spacing: 10) {
                         Text("↓ \(ByteFormatting.speed(store.globalStat.downloadSpeed))")
-                            .foregroundStyle(.blue)
+                            .foregroundStyle(store.globalStat.downloadSpeed > 0 ? FlowPalette.accent : .secondary)
+                            .contentTransition(.numericText())
                         Text("↑ \(ByteFormatting.speed(store.globalStat.uploadSpeed))")
-                            .foregroundStyle(.green)
+                            .foregroundStyle(.secondary)
+                            .contentTransition(.numericText())
                     }
-                    .font(.caption.monospacedDigit())
+                    .font(.system(size: 11).monospacedDigit())
                 }
+
                 Spacer()
-                Button {
+
+                QuietIconButton(
+                    systemImage: "arrow.up.forward.app",
+                    helpText: tr(store.isZH, "Open Main Window", "打开主窗口")
+                ) {
                     openWindow(id: "main")
                     NSApp.activate(ignoringOtherApps: true)
-                } label: {
-                    Image(systemName: "macwindow")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help(tr(store.isZH, "Open Main Window", "打开主窗口"))
             }
 
+            // Sleek quick-add capsule
             HStack(spacing: 6) {
                 TextField(tr(store.isZH, "Paste URL or magnet…", "粘贴链接或磁力链…"), text: $quickURL)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
                     .onSubmit(submitQuickURL)
-                Button(tr(store.isZH, "Add", "添加")) {
-                    submitQuickURL()
+
+                Button(action: submitQuickURL) {
+                    Image(systemName: "arrow.right.circle.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(quickURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.secondary.opacity(0.4) : FlowPalette.accent)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .buttonStyle(ScalePressButtonStyle())
                 .disabled(quickURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(FlowPalette.subtleFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(FlowPalette.hairline, lineWidth: 0.75)
+            )
 
-            Divider()
-
+            // Active transfers
             if activeTasks.isEmpty {
-                Text(tr(store.isZH, "No active downloads.", "当前没有活动下载。"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.vertical, 12)
+                VStack(spacing: 4) {
+                    Text(tr(store.isZH, "No active transfers", "当前无活动下载"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text(tr(store.isZH, "Paste a URL above to start", "在上方粘贴链接即可开始"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 16)
             } else {
                 VStack(spacing: 8) {
                     ForEach(activeTasks.prefix(5)) { task in
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 6) {
                                 Text(task.displayName)
-                                    .font(.caption.weight(.medium))
+                                    .font(.system(size: 12, weight: .medium))
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                                 Spacer()
-                                Button {
+                                QuietIconButton(
+                                    systemImage: task.status == .paused ? "play.fill" : "pause.fill",
+                                    helpText: task.status == .paused ? tr(store.isZH, "Resume", "继续") : tr(store.isZH, "Pause", "暂停")
+                                ) {
                                     Task {
                                         if task.status == .paused {
                                             await store.resumeTasks([task])
@@ -74,54 +98,59 @@ struct MenuBarView: View {
                                             await store.pauseTasks([task])
                                         }
                                     }
-                                } label: {
-                                    Image(systemName: task.status == .paused ? "play.fill" : "pause.fill")
-                                        .font(.caption2)
                                 }
-                                .buttonStyle(.borderless)
                             }
-                            HStack(spacing: 6) {
-                                ProgressView(value: task.progress)
-                                    .progressViewStyle(.linear)
+                            HStack(spacing: 8) {
+                                FlowProgressBar(
+                                    progress: task.progress,
+                                    tint: FlowPalette.statusColor(task.status, isSeeder: task.isSeeder),
+                                    isActive: task.status == .active,
+                                    height: 4
+                                )
                                 Text(task.status == .active
                                      ? ByteFormatting.compactSpeed(task.downloadSpeed)
                                      : String(format: "%.0f%%", task.progress * 100))
-                                    .font(.caption2.monospacedDigit())
+                                    .font(.system(size: 10.5).monospacedDigit())
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 52, alignment: .trailing)
+                                    .frame(width: 54, alignment: .trailing)
                             }
                         }
+                        .padding(8)
+                        .background(FlowPalette.subtleFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                 }
             }
 
-            Divider()
+            Divider().opacity(0.45)
 
-            HStack {
+            // Footer
+            HStack(spacing: 12) {
                 Button(tr(store.isZH, "Pause All", "全部暂停")) {
                     Task { await store.pauseAll() }
                 }
-                .buttonStyle(.borderless)
-                .font(.caption)
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
 
                 Button(tr(store.isZH, "Resume All", "全部继续")) {
                     Task { await store.resumeAll() }
                 }
-                .buttonStyle(.borderless)
-                .font(.caption)
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
 
                 Spacer()
 
                 Button(tr(store.isZH, "Quit", "退出")) {
                     NSApp.terminate(nil)
                 }
-                .buttonStyle(.borderless)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.tertiary)
             }
         }
-        .padding(12)
-        .frame(width: 320)
+        .padding(14)
+        .frame(width: 330)
     }
 
     private func submitQuickURL() {

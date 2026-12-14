@@ -67,6 +67,20 @@ enum ListDensity: String, CaseIterable, Identifiable {
     }
 }
 
+enum AppViewMode: String, CaseIterable, Identifiable {
+    case minimal
+    case full
+
+    var id: String { rawValue }
+
+    func title(zh: Bool) -> String {
+        switch self {
+        case .minimal: return tr(zh, "Minimal", "极简")
+        case .full: return tr(zh, "Full", "完整")
+        }
+    }
+}
+
 enum ConnectionState: Equatable {
     case disconnected
     case connecting
@@ -98,6 +112,9 @@ final class AppStore {
     var density: ListDensity {
         didSet { UserDefaults.standard.set(density.rawValue, forKey: "aria2flow.density") }
     }
+    var viewMode: AppViewMode {
+        didSet { UserDefaults.standard.set(viewMode.rawValue, forKey: "aria2flow.viewMode") }
+    }
     var enableNotifications: Bool {
         didSet { UserDefaults.standard.set(enableNotifications, forKey: "aria2flow.notifications") }
     }
@@ -127,7 +144,7 @@ final class AppStore {
     var searchQuery: String = ""
     var sortOrder: DownloadSortOrder = .defaultOrder
     var selectedTaskIDs: Set<String> = []
-    var showInspector: Bool = true
+    var showInspector: Bool = false
     var showAddDownloadSheet: Bool = false
     var pendingDroppedURIs: [String] = []
     var pendingDroppedFiles: [URL] = []
@@ -170,6 +187,9 @@ final class AppStore {
 
         let savedDensity = UserDefaults.standard.string(forKey: "aria2flow.density") ?? "comfortable"
         self.density = ListDensity(rawValue: savedDensity) ?? .comfortable
+
+        let savedViewMode = UserDefaults.standard.string(forKey: "aria2flow.viewMode") ?? "minimal"
+        self.viewMode = AppViewMode(rawValue: savedViewMode) ?? .minimal
 
         if UserDefaults.standard.object(forKey: "aria2flow.notifications") == nil {
             self.enableNotifications = true
