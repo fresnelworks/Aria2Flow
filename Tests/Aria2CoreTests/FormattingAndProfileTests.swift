@@ -99,4 +99,21 @@ struct FormattingAndProfileTests {
         let afterDelete = try hybrid.loadSecrets(for: id)
         #expect(afterDelete.isEmpty)
     }
+
+    @Test("Active and failed magnet metadata tasks are never hidden; only completed stubs are hidden")
+    func magnetMetadataVisibility() {
+        let metaFile = DownloadFile(index: 1, path: "[METADATA]Ubuntu.iso", length: 0, completedLength: 0, selected: true)
+
+        let activeMeta = DownloadTask(gid: "m1", status: .active, files: [metaFile])
+        #expect(activeMeta.isFetchingMetadata == true)
+        #expect(activeMeta.isMetadataOnly == false)
+
+        let failedMeta = DownloadTask(gid: "m2", status: .error, errorCode: "12", errorMessage: "InfoHash already registered", files: [metaFile])
+        #expect(failedMeta.isFetchingMetadata == false)
+        #expect(failedMeta.isMetadataOnly == false)
+
+        let completedStub = DownloadTask(gid: "m3", status: .complete, followedBy: ["t1"], files: [metaFile])
+        #expect(completedStub.isFetchingMetadata == false)
+        #expect(completedStub.isMetadataOnly == true)
+    }
 }

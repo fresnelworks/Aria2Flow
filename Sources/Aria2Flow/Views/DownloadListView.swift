@@ -475,7 +475,11 @@ private struct DownloadCardRow: View, Equatable {
 
                 // Fixed-width trailing metric/status so nothing shifts across rows or ticks
                 Group {
-                    if task.status == .active {
+                    if task.isFetchingMetadata {
+                        Text(tr(zh, "Fetching metadata…", "获取元数据中…"))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(FlowPalette.accent)
+                    } else if task.status == .active {
                         Text(ByteFormatting.speed(task.downloadSpeed))
                             .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
                             .foregroundStyle(FlowPalette.accent)

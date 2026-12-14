@@ -203,11 +203,23 @@ public struct DownloadTask: Sendable, Hashable, Identifiable {
         bittorrent != nil || (infoHash != nil && !(infoHash ?? "").isEmpty)
     }
 
+    public var isFetchingMetadata: Bool {
+        status.isRunningOrQueued && (files.first?.path.hasPrefix("[METADATA]") ?? false)
+    }
+
+    /// True only for completed/superseded magnet metadata stubs that have already been
+    /// replaced by the real torrent download—never hides active, waiting, paused, or failed tasks.
     public var isMetadataOnly: Bool {
+        guard status == .complete || status == .removed else {
+            return false
+        }
+        if !followedBy.isEmpty {
+            return true
+        }
         if let firstPath = files.first?.path, firstPath.hasPrefix("[METADATA]") {
             return true
         }
-        return !followedBy.isEmpty && totalLength == 0
+        return false
     }
 
     public var primaryURI: String? {

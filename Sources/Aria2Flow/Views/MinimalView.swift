@@ -403,9 +403,11 @@ private struct CompactActiveRow: View {
 
                 // Fixed-width trailing slot prevents filename from shifting on hover
                 ZStack(alignment: .trailing) {
-                    Text(task.status == .active
-                         ? ByteFormatting.compactSpeed(task.downloadSpeed)
-                         : (task.status == .paused ? tr(zh, "Paused", "已暂停") : tr(zh, "Waiting", "等待中")))
+                    Text(task.isFetchingMetadata
+                         ? tr(zh, "Metadata…", "获取元数据…")
+                         : (task.status == .active
+                            ? ByteFormatting.compactSpeed(task.downloadSpeed)
+                            : (task.status == .paused ? tr(zh, "Paused", "已暂停") : tr(zh, "Waiting", "等待中"))))
                         .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
                         .foregroundStyle(task.status == .active ? FlowPalette.accent : .secondary)
                         .opacity(isHovered ? 0 : 1)
