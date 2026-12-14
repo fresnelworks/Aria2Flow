@@ -9,9 +9,37 @@ public struct LocalDaemonStatus: Sendable, Equatable {
     public let configFileURL: URL
 }
 
+private final class ManagedProcessBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var process: Process?
+
+    func get() -> Process? {
+        lock.lock()
+        defer { lock.unlock() }
+        return process
+    }
+
+    func set(_ newProcess: Process?) {
+        lock.lock()
+        defer { lock.unlock() }
+        process = newProcess
+    }
+
+    func takeAndTerminate() {
+        lock.lock()
+        let proc = process
+        process = nil
+        lock.unlock()
+        if let proc, proc.isRunning {
+            proc.terminate()
+            proc.waitUntilExit()
+        }
+    }
+}
+
 public actor LocalAria2Manager {
     private let supportDir: URL
-    private var managedProcess: Process?
+    private let processBox = ManagedProcessBox()
 
     public init(supportDir: URL = ProfileRepository.defaultSupportDirectory()) {
         self.supportDir = supportDir
@@ -71,11 +99,12 @@ public actor LocalAria2Manager {
     }
 
     public func status(customPath: String = "") -> LocalDaemonStatus {
-        let running = managedProcess?.isRunning ?? false
+        let proc = processBox.get()
+        let running = proc?.isRunning ?? false
         return LocalDaemonStatus(
             binaryPath: findAria2cBinary(customPath: customPath),
             isRunning: running,
-            pid: running ? managedProcess?.processIdentifier : nil,
+            pid: running ? proc?.processIdentifier : nil,
             logFileURL: logFileURL,
             sessionFileURL: sessionFileURL,
             configFileURL: configFileURL
@@ -88,7 +117,7 @@ public actor LocalAria2Manager {
         downloadDir: String,
         customBinaryPath: String = ""
     ) throws -> Int32 {
-        if let proc = managedProcess, proc.isRunning {
+        if let proc = processBox.get(), proc.isRunning {
             return proc.processIdentifier
         }
 
@@ -144,24 +173,32 @@ public actor LocalAria2Manager {
             throw Aria2Error.localDaemonError("Failed to start aria2c: \(error.localizedDescription)")
         }
 
-        self.managedProcess = process
+        processBox.set(process)
         return process.processIdentifier
     }
 
     public func stop() {
-        guard let proc = managedProcess else { return }
-        if proc.isRunning {
-            proc.terminate()
-            proc.waitUntilExit()
-        }
-        managedProcess = nil
+        processBox.takeAndTerminate()
     }
 
-    public func readRecentLog(maxBytes: Int = 16_384) -> String {
+    /// Synchronous shutdown helper safe to call from `applicationWillTerminate`.
+    nonisolated public func terminateSynchronouslyIfRunning() {
+        processBox.takeAndTerminate()
+    }
+
+    public func readRecentLog(maxBytes: Int = 32_768) -> String {
         guard let data = try? Data(contentsOf: logFileURL) else {
             return ""
         }
         let slice = data.count > maxBytes ? data.suffix(maxBytes) : data
         return String(data: slice, encoding: .utf8) ?? ""
+    }
+
+    public func readConfig() -> String {
+        (try? String(contentsOf: configFileURL, encoding: .utf8)) ?? ""
+    }
+
+    public func clearLog() {
+        try? Data().write(to: logFileURL, options: .atomic)
     }
 }

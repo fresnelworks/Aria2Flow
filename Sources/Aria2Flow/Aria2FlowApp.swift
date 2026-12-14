@@ -12,6 +12,8 @@ final class Aria2FlowAppDelegate: NSObject, NSApplicationDelegate {
 
     var openMainWindowAction: (() -> Void)?
     var keepRunningInMenuBarProvider: (() -> Bool)?
+    var onWillTerminate: (() -> Void)?
+    var onOpenExternalURLs: (([URL]) -> Void)?
     weak var mainWindow: NSWindow?
     private var isTerminating = false
 
@@ -72,6 +74,14 @@ final class Aria2FlowAppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func handleAppWillTerminate(_ notification: Notification) {
         isTerminating = true
+        NSApp.dockTile.badgeLabel = nil
+        onWillTerminate?()
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        showMainWindow()
+        onOpenExternalURLs?(urls)
     }
 
     @objc private func handleWindowDidBecomeKey(_ notification: Notification) {
@@ -152,16 +162,15 @@ struct Aria2FlowApp: App {
                 .tint(FlowPalette.accent)
                 .background(WindowModeConfigurator(mode: store.viewMode))
                 .onAppear {
-                    appDelegate.openMainWindowAction = { [openWindow] in
-                        openWindow(id: "main")
-                    }
-                    appDelegate.keepRunningInMenuBarProvider = { [store] in
-                        store.keepRunningInMenuBar
-                    }
+                    wireAppDelegate()
                     store.bootstrap()
                 }
                 .onOpenURL { url in
+                    appDelegate.showMainWindow()
                     store.handleExternalURLs([url])
+                }
+                .sheet(isPresented: $store.showActivityLogSheet) {
+                    ActivityLogSheet(store: store)
                 }
         }
         .windowStyle(.hiddenTitleBar)
@@ -242,6 +251,12 @@ struct Aria2FlowApp: App {
                 }
                 .keyboardShortcut("i", modifiers: [.command, .option])
 
+                Button(tr(store.isZH, "Activity & RPC Log…", "活动与 RPC 日志…")) {
+                    appDelegate.showMainWindow()
+                    store.showActivityLogSheet = true
+                }
+                .keyboardShortcut("l", modifiers: [.command, .option])
+
                 Divider()
 
                 Menu(tr(store.isZH, "Language / 语言", "语言 / Language")) {
@@ -264,12 +279,7 @@ struct Aria2FlowApp: App {
             MenuBarView(store: store)
                 .tint(FlowPalette.accent)
                 .onAppear {
-                    appDelegate.openMainWindowAction = { [openWindow] in
-                        openWindow(id: "main")
-                    }
-                    appDelegate.keepRunningInMenuBarProvider = { [store] in
-                        store.keepRunningInMenuBar
-                    }
+                    wireAppDelegate()
                     store.bootstrap()
                 }
         } label: {
@@ -286,6 +296,23 @@ struct Aria2FlowApp: App {
         Settings {
             SettingsView(store: store)
                 .tint(FlowPalette.accent)
+        }
+    }
+
+    private func wireAppDelegate() {
+        appDelegate.openMainWindowAction = { [openWindow] in
+            openWindow(id: "main")
+        }
+        appDelegate.keepRunningInMenuBarProvider = { [store] in
+            store.keepRunningInMenuBar
+        }
+        appDelegate.onWillTerminate = { [store] in
+            if store.autoStopLocalDaemonOnQuit {
+                store.localDaemon.terminateSynchronouslyIfRunning()
+            }
+        }
+        appDelegate.onOpenExternalURLs = { [store] urls in
+            store.handleExternalURLs(urls)
         }
     }
 }

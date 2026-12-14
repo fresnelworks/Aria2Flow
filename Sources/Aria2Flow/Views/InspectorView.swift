@@ -27,6 +27,10 @@ struct InspectorView: View {
     @State private var fileSelectionDirty: Bool = false
     @State private var editingOptionKey: String?
     @State private var editingOptionValue: String = ""
+    @State private var customOptionKey: String = ""
+    @State private var customOptionValue: String = ""
+    @State private var newMirrorURI: String = ""
+    @State private var expandedFolderIDs: Set<String> = []
 
     var body: some View {
         Group {
@@ -289,6 +293,9 @@ struct InspectorView: View {
     @ViewBuilder
     private func filesSection(_ task: DownloadTask) -> some View {
         let files = store.inspectedFiles.isEmpty ? task.files : store.inspectedFiles
+        let tree = FileTreeBuilder.build(files: files, baseDir: task.dir)
+        let useTree = FileTreeBuilder.hasNestedFolders(tree)
+
         if files.isEmpty {
             FlowCard {
                 Text(tr(store.isZH, "No files reported yet.", "暂无文件信息。"))
@@ -316,42 +323,180 @@ struct InspectorView: View {
             }
 
             FlowCard(padding: 10) {
-                ForEach(files) { file in
-                    HStack(alignment: .top, spacing: 8) {
-                        Toggle("", isOn: Binding(
-                            get: { selectedFileIndices.contains(file.index) },
-                            set: { checked in
-                                if checked { selectedFileIndices.insert(file.index) }
-                                else { selectedFileIndices.remove(file.index) }
-                                fileSelectionDirty = true
-                            }
-                        ))
-                        .labelsHidden()
-                        .disabled(task.status.isStopped)
+                if useTree {
+                    ForEach(tree) { node in
+                        fileTreeNodeView(node, task: task, depth: 0)
+                        if node.id != tree.last?.id {
+                            Divider().opacity(0.35)
+                        }
+                    }
+                } else {
+                    ForEach(files) { file in
+                        singleFileRow(file, task: task)
+                        if file.id != files.last?.id {
+                            Divider().opacity(0.4)
+                        }
+                    }
+                }
+            }
 
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(file.fileName)
-                                .font(.system(size: 12))
-                                .lineLimit(2)
-                            HStack(spacing: 8) {
-                                FlowProgressBar(
-                                    progress: file.progress,
-                                    tint: FlowPalette.accent,
-                                    isActive: false,
-                                    height: 3.5
-                                )
-                                Text(ByteFormatting.bytes(file.length))
-                                    .font(.system(size: 10.5).monospacedDigit())
+            // Live Mirror / URI editor for non-BitTorrent tasks
+            if !task.isBitTorrent, let primaryFile = files.first {
+                FlowCard(padding: 10) {
+                    Text("\(tr(store.isZH, "MIRRORS / URIS", "镜像链接")) (\(primaryFile.uris.count))")
+                        .font(.system(size: 10, weight: .semibold))
+                        .tracking(0.6)
+                        .foregroundStyle(.tertiary)
+
+                    if !primaryFile.uris.isEmpty {
+                        ForEach(Array(primaryFile.uris.enumerated()), id: \.offset) { _, uri in
+                            HStack(spacing: 6) {
+                                Text(uri.uri)
+                                    .font(.system(size: 10.5).monospaced())
                                     .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .textSelection(.enabled)
+                                Spacer(minLength: 4)
+                                if !task.status.isStopped && primaryFile.uris.count > 1 {
+                                    Button {
+                                        Task {
+                                            await store.removeMirrorURI(uri.uri, gid: task.gid, fileIndex: primaryFile.index)
+                                        }
+                                    } label: {
+                                        Image(systemName: "minus.circle")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(tr(store.isZH, "Remove URL", "移除此链接"))
+                                }
                             }
                         }
                     }
-                    if file.id != files.last?.id {
-                        Divider().opacity(0.4)
+
+                    if !task.status.isStopped {
+                        HStack(spacing: 6) {
+                            TextField(tr(store.isZH, "Add mirror URL…", "添加镜像 URL…"), text: $newMirrorURI)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.caption.monospaced())
+                                .onSubmit { submitMirrorURI(task: task, fileIndex: primaryFile.index) }
+
+                            Button(tr(store.isZH, "Add", "添加")) {
+                                submitMirrorURI(task: task, fileIndex: primaryFile.index)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(newMirrorURI.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
                     }
                 }
             }
         }
+    }
+
+    private func submitMirrorURI(task: DownloadTask, fileIndex: Int) {
+        let candidate = newMirrorURI
+        Task {
+            if await store.addMirrorURI(candidate, gid: task.gid, fileIndex: fileIndex) {
+                newMirrorURI = ""
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func singleFileRow(_ file: DownloadFile, task: DownloadTask) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Toggle("", isOn: Binding(
+                get: { selectedFileIndices.contains(file.index) },
+                set: { checked in
+                    if checked { selectedFileIndices.insert(file.index) }
+                    else { selectedFileIndices.remove(file.index) }
+                    fileSelectionDirty = true
+                }
+            ))
+            .labelsHidden()
+            .disabled(task.status.isStopped)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(file.fileName)
+                    .font(.system(size: 12))
+                    .lineLimit(2)
+                HStack(spacing: 8) {
+                    FlowProgressBar(
+                        progress: file.progress,
+                        tint: FlowPalette.accent,
+                        isActive: false,
+                        height: 3.5
+                    )
+                    Text(ByteFormatting.bytes(file.length))
+                        .font(.system(size: 10.5).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func fileTreeNodeView(_ node: FileTreeNode, task: DownloadTask, depth: Int) -> AnyView {
+        if let file = node.file {
+            return AnyView(
+                singleFileRow(file, task: task)
+                    .padding(.leading, CGFloat(depth) * 14)
+                    .padding(.vertical, 2)
+            )
+        }
+
+        let leafIndices = node.leafFileIndices
+        let allSelected = !leafIndices.isEmpty && leafIndices.allSatisfy { selectedFileIndices.contains($0) }
+        let isExpanded = Binding<Bool>(
+            get: { expandedFolderIDs.contains(node.id) || depth == 0 },
+            set: { open in
+                if open { expandedFolderIDs.insert(node.id) }
+                else { expandedFolderIDs.remove(node.id) }
+            }
+        )
+
+        return AnyView(
+            DisclosureGroup(isExpanded: isExpanded) {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(node.children) { child in
+                        fileTreeNodeView(child, task: task, depth: depth + 1)
+                    }
+                }
+                .padding(.top, 4)
+            } label: {
+                HStack(spacing: 6) {
+                    Toggle("", isOn: Binding(
+                        get: { allSelected },
+                        set: { checked in
+                            for idx in leafIndices {
+                                if checked { selectedFileIndices.insert(idx) }
+                                else { selectedFileIndices.remove(idx) }
+                            }
+                            fileSelectionDirty = true
+                        }
+                    ))
+                    .labelsHidden()
+                    .disabled(task.status.isStopped)
+
+                    Image(systemName: "folder")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+
+                    Text(node.name)
+                        .font(.system(size: 12, weight: .medium))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    Spacer(minLength: 4)
+
+                    Text(ByteFormatting.bytes(node.totalLength))
+                        .font(.system(size: 10.5).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.leading, CGFloat(depth) * 14)
+        )
     }
 
     // MARK: - Peers & Trackers
@@ -421,6 +566,38 @@ struct InspectorView: View {
 
     @ViewBuilder
     private func optionsSection(_ task: DownloadTask) -> some View {
+        if !task.status.isStopped {
+            FlowCard(padding: 10) {
+                Text(tr(store.isZH, "SET CUSTOM OPTION", "设置自定义选项"))
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(0.6)
+                    .foregroundStyle(.tertiary)
+
+                HStack(spacing: 6) {
+                    TextField(tr(store.isZH, "key (e.g. max-download-limit)", "键名（如 max-download-limit）"), text: $customOptionKey)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption.monospaced())
+                    TextField(tr(store.isZH, "value", "值"), text: $customOptionValue)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption.monospaced())
+                        .frame(width: 72)
+                    Button(tr(store.isZH, "Set", "应用")) {
+                        let k = customOptionKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let v = customOptionValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !k.isEmpty else { return }
+                        customOptionKey = ""
+                        customOptionValue = ""
+                        Task {
+                            await store.updateTaskOption(gid: task.gid, key: k, value: v)
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(customOptionKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+
         let sortedKeys = store.inspectedOptions.keys.sorted()
         if sortedKeys.isEmpty {
             FlowCard {
@@ -433,7 +610,7 @@ struct InspectorView: View {
                 ForEach(sortedKeys, id: \.self) { key in
                     let value = store.inspectedOptions[key] ?? ""
                     let def = Aria2OptionCatalog.definition(for: key)
-                    let editable = (def?.supportsTaskChange ?? false) && !task.status.isStopped
+                    let editable = (def?.supportsTaskChange ?? true) && !task.status.isStopped
 
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {

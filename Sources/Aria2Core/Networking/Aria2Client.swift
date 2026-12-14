@@ -1,5 +1,11 @@
 import Foundation
 
+public enum QueuePositionHow: String, Sendable {
+    case set = "POS_SET"
+    case current = "POS_CUR"
+    case end = "POS_END"
+}
+
 public actor Aria2Client {
     public let config: ResolvedServerConfig
     public let endpoints: RPCEndpoints
@@ -266,6 +272,7 @@ public actor Aria2Client {
         guard let gid = result.stringValue else {
             throw Aria2Error.decodingError("Expected GID string from aria2.addUri.")
         }
+        RPCActivityLogger.shared.record(method: "aria2.addUri", summary: "Added URI → \(gid.prefix(8))")
         return gid
     }
 
@@ -386,6 +393,46 @@ public actor Aria2Client {
 
     public func purgeDownloadResult() async throws {
         _ = try await transport.send(method: "aria2.purgeDownloadResult", params: [])
+        RPCActivityLogger.shared.record(method: "aria2.purgeDownloadResult", summary: "Purged stopped download records")
+    }
+
+    @discardableResult
+    public func changePosition(gid: String, pos: Int, how: QueuePositionHow) async throws -> Int {
+        let result = try await transport.send(
+            method: "aria2.changePosition",
+            params: [.string(gid), .int(Int64(pos)), .string(how.rawValue)]
+        )
+        let newPos = result.intValue ?? pos
+        RPCActivityLogger.shared.record(
+            method: "aria2.changePosition",
+            summary: "Moved \(gid.prefix(8)) (\(how.rawValue) \(pos)) → #\(newPos)"
+        )
+        return newPos
+    }
+
+    @discardableResult
+    public func changeURI(
+        gid: String,
+        fileIndex: Int,
+        delURIs: [String] = [],
+        addURIs: [String] = []
+    ) async throws -> (deleted: Int, added: Int) {
+        let normalizedAdd = try addURIs.map { try RPCURLBuilder.normalizeDownloadURI($0) }
+        let params: [JSONValue] = [
+            .string(gid),
+            .int(Int64(fileIndex)),
+            .array(delURIs.map(JSONValue.string)),
+            .array(normalizedAdd.map(JSONValue.string))
+        ]
+        let result = try await transport.send(method: "aria2.changeUri", params: params)
+        let counts = result.arrayValue?.compactMap(\.intValue) ?? []
+        let deleted = counts.first ?? 0
+        let added = counts.count > 1 ? counts[1] : 0
+        RPCActivityLogger.shared.record(
+            method: "aria2.changeUri",
+            summary: "Updated URIs for \(gid.prefix(8)) file #\(fileIndex) (-\(deleted) / +\(added))"
+        )
+        return (deleted, added)
     }
 
     @discardableResult

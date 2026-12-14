@@ -121,6 +121,9 @@ final class AppStore {
     var autoStartLocalDaemon: Bool {
         didSet { UserDefaults.standard.set(autoStartLocalDaemon, forKey: "aria2flow.autoStartLocal") }
     }
+    var autoStopLocalDaemonOnQuit: Bool {
+        didSet { UserDefaults.standard.set(autoStopLocalDaemonOnQuit, forKey: "aria2flow.autoStopLocalOnQuit") }
+    }
     var customAria2cPath: String {
         didSet { UserDefaults.standard.set(customAria2cPath, forKey: "aria2flow.customAria2cPath") }
     }
@@ -129,6 +132,18 @@ final class AppStore {
     }
     var keepRunningInMenuBar: Bool {
         didSet { UserDefaults.standard.set(keepRunningInMenuBar, forKey: "aria2flow.keepRunningInMenuBar") }
+    }
+    var showDockIconSpeed: Bool {
+        didSet {
+            UserDefaults.standard.set(showDockIconSpeed, forKey: "aria2flow.showDockIconSpeed")
+            updateDockBadge()
+        }
+    }
+    var trackerSourceKey: String {
+        didSet { UserDefaults.standard.set(trackerSourceKey, forKey: "aria2flow.trackerSource") }
+    }
+    var trackerProtocols: Set<String> {
+        didSet { UserDefaults.standard.set(Array(trackerProtocols).sorted(), forKey: "aria2flow.trackerProtocols") }
     }
 
     var isZH: Bool { language.isChinese }
@@ -158,6 +173,7 @@ final class AppStore {
     var pendingDroppedURIs: [String] = []
     var pendingDroppedFiles: [URL] = []
     var serverEditorContext: ServerEditorContext?
+    var showActivityLogSheet: Bool = false
     var bannerMessage: String?
     var bannerIsError: Bool = false
 
@@ -208,12 +224,24 @@ final class AppStore {
         }
 
         self.autoStartLocalDaemon = UserDefaults.standard.bool(forKey: "aria2flow.autoStartLocal")
+        self.autoStopLocalDaemonOnQuit = UserDefaults.standard.bool(forKey: "aria2flow.autoStopLocalOnQuit")
         self.customAria2cPath = UserDefaults.standard.string(forKey: "aria2flow.customAria2cPath") ?? ""
         self.deleteFilesWhenClearingFailed = UserDefaults.standard.bool(forKey: "aria2flow.deleteFilesOnClearFailed")
         if UserDefaults.standard.object(forKey: "aria2flow.keepRunningInMenuBar") == nil {
             self.keepRunningInMenuBar = true
         } else {
             self.keepRunningInMenuBar = UserDefaults.standard.bool(forKey: "aria2flow.keepRunningInMenuBar")
+        }
+        if UserDefaults.standard.object(forKey: "aria2flow.showDockIconSpeed") == nil {
+            self.showDockIconSpeed = true
+        } else {
+            self.showDockIconSpeed = UserDefaults.standard.bool(forKey: "aria2flow.showDockIconSpeed")
+        }
+        self.trackerSourceKey = UserDefaults.standard.string(forKey: "aria2flow.trackerSource") ?? "best"
+        if let savedProtocols = UserDefaults.standard.stringArray(forKey: "aria2flow.trackerProtocols"), !savedProtocols.isEmpty {
+            self.trackerProtocols = Set(savedProtocols)
+        } else {
+            self.trackerProtocols = ["udp", "https", "http", "ws"]
         }
 
         let loaded = repository.loadProfiles()
@@ -430,6 +458,7 @@ final class AppStore {
         self.tasks = snapshot.tasks
         self.recomputeFilterCounts()
         self.globalStat = snapshot.globalStat
+        self.updateDockBadge()
 
         // Append speed sample (keep last 60 points)
         let now = snapshot.fetchedAt
@@ -751,6 +780,85 @@ final class AppStore {
         }
     }
 
+    func updateDockBadge() {
+        if showDockIconSpeed && globalStat.downloadSpeed > 0 {
+            NSApp.dockTile.badgeLabel = ByteFormatting.compactSpeed(globalStat.downloadSpeed)
+        } else {
+            NSApp.dockTile.badgeLabel = nil
+        }
+    }
+
+    func moveTaskInQueue(_ task: DownloadTask, offset: Int, how: QueuePositionHow) async {
+        guard let client else { return }
+        do {
+            _ = try await client.changePosition(gid: task.gid, pos: offset, how: how)
+            await refreshNow()
+        } catch {
+            RPCActivityLogger.shared.record(method: "aria2.changePosition", summary: error.localizedDescription, isError: true)
+            showBanner(localizedErrorText(error, zh: isZH), isError: true)
+        }
+    }
+
+    func addMirrorURI(_ rawURI: String, gid: String, fileIndex: Int = 1) async -> Bool {
+        guard let client else { return false }
+        let trimmed = rawURI.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        do {
+            _ = try await client.changeURI(gid: gid, fileIndex: fileIndex, delURIs: [], addURIs: [trimmed])
+            showBanner(tr(isZH, "Added mirror URL", "已添加镜像链接"))
+            await refreshNow()
+            if let task = tasks.first(where: { $0.gid == gid }) {
+                await refreshInspectorIfNeeded(for: task, force: true)
+            }
+            return true
+        } catch {
+            RPCActivityLogger.shared.record(method: "aria2.changeUri", summary: error.localizedDescription, isError: true)
+            showBanner(localizedErrorText(error, zh: isZH), isError: true)
+            return false
+        }
+    }
+
+    func removeMirrorURI(_ uri: String, gid: String, fileIndex: Int = 1) async {
+        guard let client else { return }
+        do {
+            _ = try await client.changeURI(gid: gid, fileIndex: fileIndex, delURIs: [uri], addURIs: [])
+            showBanner(tr(isZH, "Removed URL", "已移除链接"))
+            await refreshNow()
+            if let task = tasks.first(where: { $0.gid == gid }) {
+                await refreshInspectorIfNeeded(for: task, force: true)
+            }
+        } catch {
+            RPCActivityLogger.shared.record(method: "aria2.changeUri", summary: error.localizedDescription, isError: true)
+            showBanner(localizedErrorText(error, zh: isZH), isError: true)
+        }
+    }
+
+    func isDefaultMagnetHandler() -> Bool {
+        guard let sample = URL(string: "magnet:?xt=urn:btih:0000000000000000000000000000000000000000"),
+              let appURL = NSWorkspace.shared.urlForApplication(toOpen: sample),
+              let bundleID = Bundle.main.bundleIdentifier,
+              let handlerBundle = Bundle(url: appURL)?.bundleIdentifier else {
+            return false
+        }
+        return handlerBundle == bundleID
+    }
+
+    func registerAsDefaultMagnetHandler() async -> Bool {
+        let appURL = Bundle.main.bundleURL
+        guard appURL.pathExtension == "app" else {
+            showBanner(tr(isZH, "Available when running the packaged Aria2Flow.app bundle.", "仅在打包后的 Aria2Flow.app 中可设为默认应用。"), isError: true)
+            return false
+        }
+        do {
+            try await NSWorkspace.shared.setDefaultApplication(at: appURL, toOpenURLsWithScheme: "magnet")
+            showBanner(tr(isZH, "Aria2Flow is now the default handler for magnet: links", "已将 Aria2Flow 设为 magnet: 磁力链默认应用"))
+            return true
+        } catch {
+            showBanner(error.localizedDescription, isError: true)
+            return false
+        }
+    }
+
     func updateTaskOption(gid: String, key: String, value: String) async {
         guard let client else { return }
         do {
@@ -882,6 +990,18 @@ final class AppStore {
         await localDaemon.stop()
         await refreshLocalDaemonStatus()
         showBanner(tr(isZH, "Stopped local aria2c daemon", "已停止本地 aria2c 服务"))
+    }
+
+    func readLocalDaemonLog() async -> String {
+        await localDaemon.readRecentLog()
+    }
+
+    func readLocalDaemonConfig() async -> String {
+        await localDaemon.readConfig()
+    }
+
+    func clearLocalDaemonLog() async {
+        await localDaemon.clearLog()
     }
 
     // MARK: - Banners

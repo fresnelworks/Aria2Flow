@@ -298,6 +298,22 @@ struct DownloadListView: View {
                 Task { await store.retryTask(task) }
             }
         }
+        if task.status == .waiting || task.status == .paused {
+            Menu(tr(store.isZH, "Queue Position", "队列顺序")) {
+                Button(tr(store.isZH, "Move to Top", "移到队首")) {
+                    Task { await store.moveTaskInQueue(task, offset: 0, how: .set) }
+                }
+                Button(tr(store.isZH, "Move Up", "上移一位")) {
+                    Task { await store.moveTaskInQueue(task, offset: -1, how: .current) }
+                }
+                Button(tr(store.isZH, "Move Down", "下移一位")) {
+                    Task { await store.moveTaskInQueue(task, offset: 1, how: .current) }
+                }
+                Button(tr(store.isZH, "Move to Bottom", "移到队尾")) {
+                    Task { await store.moveTaskInQueue(task, offset: 0, how: .end) }
+                }
+            }
+        }
 
         Divider()
 

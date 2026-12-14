@@ -32,6 +32,7 @@ struct SettingsView: View {
 
 private struct GeneralSettingsTab: View {
     @Bindable var store: AppStore
+    @State private var isDefaultMagnet: Bool = false
 
     var body: some View {
         Form {
@@ -58,6 +59,10 @@ private struct GeneralSettingsTab: View {
                     tr(store.isZH, "Keep running in menu bar when window is closed", "关闭主窗口后仅在菜单栏运行"),
                     isOn: $store.keepRunningInMenuBar
                 )
+                Toggle(
+                    tr(store.isZH, "Show live download speed on Dock icon", "在程序坞图标上显示实时下载速度"),
+                    isOn: $store.showDockIconSpeed
+                )
             } header: {
                 Text(tr(store.isZH, "Window & Menu Bar", "窗口与菜单栏"))
             } footer: {
@@ -70,8 +75,25 @@ private struct GeneralSettingsTab: View {
                 .foregroundStyle(.secondary)
             }
 
-            Section(tr(store.isZH, "Notifications", "通知")) {
+            Section(tr(store.isZH, "System & Notifications", "系统集成与通知")) {
                 Toggle(tr(store.isZH, "Notify when downloads complete", "下载完成时发送系统通知"), isOn: $store.enableNotifications)
+
+                LabeledContent(tr(store.isZH, "Magnet Links (magnet:)", "磁力链接（magnet:）")) {
+                    if isDefaultMagnet {
+                        Label(tr(store.isZH, "Default Handler", "已设为默认"), systemImage: "checkmark.circle.fill")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(FlowPalette.success)
+                    } else {
+                        Button(tr(store.isZH, "Set as Default", "设为默认应用")) {
+                            Task {
+                                if await store.registerAsDefaultMagnetHandler() {
+                                    isDefaultMagnet = store.isDefaultMagnetHandler()
+                                }
+                            }
+                        }
+                        .controlSize(.small)
+                    }
+                }
             }
 
             Section(tr(store.isZH, "Servers", "服务器")) {
@@ -91,6 +113,9 @@ private struct GeneralSettingsTab: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear {
+            isDefaultMagnet = store.isDefaultMagnetHandler()
+        }
     }
 }
 
@@ -129,6 +154,8 @@ private struct GlobalOptionsSettingsTab: View {
     @State private var tier: OptionsViewTier = .essentials
     @State private var searchText: String = ""
     @State private var draftValues: [String: String] = [:]
+    @State private var customOptionKey: String = ""
+    @State private var customOptionValue: String = ""
     @State private var isFetchingTrackers: Bool = false
     @State private var isSaving: Bool = false
 
@@ -352,6 +379,8 @@ private struct GlobalOptionsSettingsTab: View {
                         .controlSize(.small)
                         .disabled(isFetchingTrackers)
 
+                        trackerFilterMenu
+
                         if count > 0 {
                             Button(tr(store.isZH, "Clear", "清空")) {
                                 draftValues["bt-tracker"] = ""
@@ -392,8 +421,100 @@ private struct GlobalOptionsSettingsTab: View {
                     }
                 }
             }
+
+            Section(tr(store.isZH, "Custom aria2 Option", "自定义任意 aria2 参数")) {
+                HStack(spacing: 8) {
+                    TextField(tr(store.isZH, "Option key (e.g. bt-exclude-tracker)", "参数名（如 bt-exclude-tracker）"), text: $customOptionKey)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.callout.monospaced())
+                    TextField(tr(store.isZH, "Value", "参数值"), text: $customOptionValue)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.callout.monospaced())
+                        .frame(width: 150)
+                    Button(tr(store.isZH, "Stage", "暂存")) {
+                        let k = customOptionKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !k.isEmpty else { return }
+                        draftValues[k] = customOptionValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                        customOptionKey = ""
+                        customOptionValue = ""
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(customOptionKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+
+                let customStagedKeys = draftValues.keys
+                    .filter { Aria2OptionCatalog.definition(for: $0) == nil && draftValues[$0] != (store.globalOptions[$0] ?? "") }
+                    .sorted()
+                ForEach(customStagedKeys, id: \.self) { key in
+                    LabeledContent(key) {
+                        HStack(spacing: 6) {
+                            Text(draftValues[key] ?? "")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                            Button {
+                                draftValues.removeValue(forKey: key)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
         }
         .formStyle(.grouped)
+    }
+
+    private var trackerFilterMenu: some View {
+        Menu {
+            Section(tr(store.isZH, "Tracker List Source", "Tracker 列表来源")) {
+                ForEach(TrackerListSource.allCases) { source in
+                    Button {
+                        store.trackerSourceKey = source.key
+                    } label: {
+                        if store.trackerSourceKey == source.key {
+                            Label(source.title(zh: store.isZH), systemImage: "checkmark")
+                        } else {
+                            Text(source.title(zh: store.isZH))
+                        }
+                    }
+                }
+            }
+
+            Divider()
+
+            Section(tr(store.isZH, "Allowed Protocols", "包含协议")) {
+                ForEach(TrackerProtocol.allCases) { proto in
+                    Button {
+                        if store.trackerProtocols.contains(proto.rawValue) {
+                            if store.trackerProtocols.count > 1 {
+                                store.trackerProtocols.remove(proto.rawValue)
+                            }
+                        } else {
+                            store.trackerProtocols.insert(proto.rawValue)
+                        }
+                    } label: {
+                        if store.trackerProtocols.contains(proto.rawValue) {
+                            Label(proto.label, systemImage: "checkmark")
+                        } else {
+                            Text(proto.label)
+                        }
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 24, height: 22)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .tint(.secondary)
+        .help(tr(store.isZH, "Tracker Source & Protocol Filters", "选择 Tracker 来源与协议"))
     }
 
     @ViewBuilder
@@ -561,10 +682,12 @@ private struct GlobalOptionsSettingsTab: View {
 
     private func fetchTrackers() {
         isFetchingTrackers = true
+        let source = TrackerListSource.fromKey(store.trackerSourceKey)
+        let schemes = store.trackerProtocols.isEmpty ? Set(["udp", "https", "http", "ws"]) : store.trackerProtocols
         Task {
             defer { isFetchingTrackers = false }
             do {
-                let list = try await TrackerListFetcher.fetch(source: .domains)
+                let list = try await TrackerListFetcher.fetch(source: source, allowedSchemes: schemes)
                 draftValues["bt-tracker"] = list.joined(separator: ",")
                 store.showBanner(tr(store.isZH, "Loaded \(list.count) trackers — click Save Changes", "已获取 \(list.count) 条 Tracker，点击「保存更改」生效"))
             } catch {
@@ -697,20 +820,32 @@ private struct SpeedLimitRow: View {
 
 private struct LocalDaemonSettingsTab: View {
     @Bindable var store: AppStore
+    @State private var showLogsSheet: Bool = false
 
     var body: some View {
         Form {
             Section(tr(store.isZH, "Local aria2c Daemon", "本地 aria2c 守护进程")) {
                 Toggle(tr(store.isZH, "Auto-start local aria2c when launching Aria2Flow", "启动 Aria2Flow 时自动运行本地 aria2c"), isOn: $store.autoStartLocalDaemon)
+                Toggle(tr(store.isZH, "Stop local aria2c when quitting Aria2Flow", "退出 Aria2Flow 时自动停止本地 aria2c"), isOn: $store.autoStopLocalDaemonOnQuit)
 
                 TextField(tr(store.isZH, "Custom aria2c Path (optional)", "自定义 aria2c 路径（可选）"), text: $store.customAria2cPath, prompt: Text("/opt/homebrew/bin/aria2c"))
                     .font(.body.monospaced())
 
                 if let status = store.localDaemonStatus {
                     LabeledContent(tr(store.isZH, "Detected Binary", "检测到的程序")) {
-                        Text(status.binaryPath ?? tr(store.isZH, "Not found (install via: brew install aria2)", "未找到（可执行 brew install aria2 安装）"))
-                            .font(.caption.monospaced())
-                            .foregroundStyle(status.binaryPath == nil ? .red : .secondary)
+                        HStack(spacing: 8) {
+                            Text(status.binaryPath ?? tr(store.isZH, "Not found (install via: brew install aria2)", "未找到（可执行 brew install aria2 安装）"))
+                                .font(.caption.monospaced())
+                                .foregroundStyle(status.binaryPath == nil ? .red : .secondary)
+
+                            if status.binaryPath == nil {
+                                Button(tr(store.isZH, "Copy Command", "复制命令")) {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString("brew install aria2", forType: .string)
+                                }
+                                .controlSize(.small)
+                            }
+                        }
                     }
 
                     LabeledContent(tr(store.isZH, "Status", "运行状态")) {
@@ -744,10 +879,27 @@ private struct LocalDaemonSettingsTab: View {
                     }
                 }
             }
+
+            Section(tr(store.isZH, "Logs & Configuration", "日志与配置")) {
+                HStack {
+                    Button(tr(store.isZH, "View Logs & aria2.conf…", "查看日志与 aria2.conf…")) {
+                        showLogsSheet = true
+                    }
+                    if let status = store.localDaemonStatus {
+                        Button(tr(store.isZH, "Open Support Folder", "打开配置目录")) {
+                            NSWorkspace.shared.open(status.configFileURL.deletingLastPathComponent())
+                        }
+                    }
+                    Spacer()
+                }
+            }
         }
         .formStyle(.grouped)
         .onAppear {
             Task { await store.refreshLocalDaemonStatus() }
+        }
+        .sheet(isPresented: $showLogsSheet) {
+            ActivityLogSheet(store: store)
         }
     }
 }

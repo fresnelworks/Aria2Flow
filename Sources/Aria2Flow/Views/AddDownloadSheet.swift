@@ -13,6 +13,8 @@ struct AddDownloadSheet: View {
     @State private var splitCount: String = ""
     @State private var customFilename: String = ""
     @State private var addPaused: Bool = false
+    @State private var customOptionsText: String = ""
+    @State private var showCustomOptions: Bool = false
     @State private var showFileImporter: Bool = false
     @State private var isSubmitting: Bool = false
 
@@ -81,6 +83,21 @@ struct AddDownloadSheet: View {
                         TextField(tr(store.isZH, "Split (e.g. 8)", "分片数（如 8）"), text: $splitCount)
                     }
                     Toggle(tr(store.isZH, "Add in Paused State", "添加后保持暂停"), isOn: $addPaused)
+
+                    DisclosureGroup(
+                        tr(store.isZH, "Custom aria2 Options (key=value)", "自定义 aria2 参数（key=value）"),
+                        isExpanded: $showCustomOptions
+                    ) {
+                        TextEditor(text: $customOptionsText)
+                            .font(.caption.monospaced())
+                            .frame(minHeight: 56, maxHeight: 88)
+                            .scrollContentBackground(.hidden)
+                            .padding(6)
+                            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 6))
+                        Text(tr(store.isZH, "One per line, e.g. referer=https://example.com or header=Cookie: id=1", "每行一项，如 referer=https://example.com 或 header=Cookie: id=1"))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -159,6 +176,9 @@ struct AddDownloadSheet: View {
         let trimmedSplit = splitCount.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedSplit.isEmpty { opts["split"] = trimmedSplit }
         if addPaused { opts["pause"] = "true" }
+        for (k, v) in Aria2OptionCatalog.parseCustomOptions(customOptionsText) {
+            opts[k] = v
+        }
 
         let uris = parsedURIs
         let files = selectedFiles
