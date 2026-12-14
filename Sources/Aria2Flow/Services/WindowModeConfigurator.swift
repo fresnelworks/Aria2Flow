@@ -80,3 +80,37 @@ struct WindowModeConfigurator: NSViewRepresentable {
         }
     }
 }
+
+/// Invisible AppKit hit-area placed behind custom titlebar rows to provide native macOS
+/// window dragging and double-click-to-zoom (respecting System Settings `AppleActionOnDoubleClick`).
+struct WindowTitlebarDragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        TitlebarDragNSView()
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class TitlebarDragNSView: NSView {
+        override var mouseDownCanMoveWindow: Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            guard let window else {
+                super.mouseDown(with: event)
+                return
+            }
+            if event.clickCount == 2 {
+                let action = UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") ?? "Maximize"
+                switch action {
+                case "Minimize":
+                    window.performMiniaturize(nil)
+                case "None":
+                    break
+                default:
+                    window.performZoom(nil)
+                }
+            } else {
+                window.performDrag(with: event)
+            }
+        }
+    }
+}

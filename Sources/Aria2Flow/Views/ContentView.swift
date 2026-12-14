@@ -53,6 +53,7 @@ struct ContentView: View {
                     .padding(.horizontal, 10)
                     .padding(.top, 9)
                     .padding(.bottom, 7)
+                    .background(WindowTitlebarDragArea())
 
                     SidebarView(store: store)
                 }
@@ -248,6 +249,7 @@ struct ContentView: View {
         .padding(.horizontal, 14)
         .padding(.top, 9)
         .padding(.bottom, 8)
+        .background(WindowTitlebarDragArea())
         .background(.bar.opacity(0.65))
     }
 
