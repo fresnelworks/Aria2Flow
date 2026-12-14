@@ -287,8 +287,6 @@ private struct ThroughputHeroHeader: View {
                     Text(ByteFormatting.speed(store.globalStat.downloadSpeed))
                         .font(.system(size: 17, weight: .semibold, design: .rounded).monospacedDigit())
                         .foregroundStyle(.primary)
-                        .contentTransition(.numericText())
-                        .animation(FlowMotion.snappy, value: store.globalStat.downloadSpeed)
                 }
             }
 
@@ -306,8 +304,6 @@ private struct ThroughputHeroHeader: View {
                     Text(ByteFormatting.speed(store.globalStat.uploadSpeed))
                         .font(.system(size: 17, weight: .semibold, design: .rounded).monospacedDigit())
                         .foregroundStyle(.primary)
-                        .contentTransition(.numericText())
-                        .animation(FlowMotion.snappy, value: store.globalStat.uploadSpeed)
                 }
             }
 
@@ -382,7 +378,6 @@ private struct StatusBarView: View {
             Text("\(store.filteredTasks.count) \(tr(store.isZH, "items", "项")) · \(store.globalStat.numActive) \(tr(store.isZH, "active", "进行中"))")
                 .font(.system(size: 11).monospacedDigit())
                 .foregroundStyle(.tertiary)
-                .contentTransition(.numericText())
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 6)

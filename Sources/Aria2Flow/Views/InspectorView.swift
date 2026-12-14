@@ -126,7 +126,6 @@ struct InspectorView: View {
                 Text(String(format: "%.1f%%", task.progress * 100))
                     .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .contentTransition(.numericText())
             }
 
             FlowProgressBar(
@@ -149,7 +148,6 @@ struct InspectorView: View {
                 Text(ByteFormatting.speed(task.downloadSpeed))
                     .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
                     .foregroundStyle(FlowPalette.accent)
-                    .contentTransition(.numericText())
             }
 
             if samples.count >= 2 {

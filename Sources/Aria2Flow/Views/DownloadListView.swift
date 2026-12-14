@@ -99,7 +99,6 @@ struct DownloadListView: View {
                 Text(tr(store.isZH, "\(failedCount) failed download(s)", "\(failedCount) 个失败任务"))
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .contentTransition(.numericText())
             }
 
             Spacer()
@@ -469,7 +468,6 @@ private struct DownloadCardRow: View, Equatable {
                         Text(ByteFormatting.speed(task.downloadSpeed))
                             .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
                             .foregroundStyle(FlowPalette.accent)
-                            .contentTransition(.numericText())
                     } else {
                         Text(localizedStatus)
                             .font(.system(size: 11.5, weight: .medium))

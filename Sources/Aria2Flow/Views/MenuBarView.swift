@@ -24,10 +24,8 @@ struct MenuBarView: View {
                     HStack(spacing: 10) {
                         Text("↓ \(ByteFormatting.speed(store.globalStat.downloadSpeed))")
                             .foregroundStyle(store.globalStat.downloadSpeed > 0 ? FlowPalette.accent : .secondary)
-                            .contentTransition(.numericText())
                         Text("↑ \(ByteFormatting.speed(store.globalStat.uploadSpeed))")
                             .foregroundStyle(.secondary)
-                            .contentTransition(.numericText())
                     }
                     .font(.system(size: 11).monospacedDigit())
                 }

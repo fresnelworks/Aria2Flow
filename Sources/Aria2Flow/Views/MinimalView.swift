@@ -288,7 +288,6 @@ struct MinimalView: View {
                     Text("↓ \(ByteFormatting.speed(store.globalStat.downloadSpeed))")
                         .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
                         .foregroundStyle(FlowPalette.accent)
-                        .contentTransition(.numericText())
                 } else {
                     Text(tr(store.isZH, "Idle", "空闲"))
                         .font(.system(size: 10.5))
@@ -413,7 +412,6 @@ private struct CompactActiveRow: View {
                 Text(String(format: "%.0f%%", task.progress * 100))
                     .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .contentTransition(.numericText())
 
                 if let eta = task.etaSeconds, task.status == .active {
                     Text("· \(ByteFormatting.eta(eta))")

@@ -170,8 +170,6 @@ private struct SidebarFilterRow: View {
                     Text("\(count)")
                         .font(.system(size: 11, weight: .medium).monospacedDigit())
                         .foregroundStyle(isSelected ? .primary : .tertiary)
-                        .contentTransition(.numericText())
-                        .animation(FlowMotion.snappy, value: count)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
