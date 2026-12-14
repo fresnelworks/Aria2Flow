@@ -53,6 +53,23 @@ private struct GeneralSettingsTab: View {
                 }
             }
 
+            Section {
+                Toggle(
+                    tr(store.isZH, "Keep running in menu bar when window is closed", "关闭主窗口后仅在菜单栏运行"),
+                    isOn: $store.keepRunningInMenuBar
+                )
+            } header: {
+                Text(tr(store.isZH, "Window & Menu Bar", "窗口与菜单栏"))
+            } footer: {
+                Text(tr(
+                    store.isZH,
+                    "When enabled, closing the main window hides the Dock icon and keeps Aria2Flow active in the menu bar. Disable to quit when closing the main window.",
+                    "开启后，关闭主窗口将隐藏程序坞图标，仅保留菜单栏图标继续运行。关闭此项后，关闭主窗口将直接退出应用。"
+                ))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+
             Section(tr(store.isZH, "Notifications", "通知")) {
                 Toggle(tr(store.isZH, "Notify when downloads complete", "下载完成时发送系统通知"), isOn: $store.enableNotifications)
             }
@@ -63,9 +80,11 @@ private struct GeneralSettingsTab: View {
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button(tr(store.isZH, "Edit Current Server…", "编辑当前服务器…")) {
+                        Aria2FlowAppDelegate.shared?.showMainWindow()
                         store.openEditServerEditor(store.selectedProfile)
                     }
                     Button(tr(store.isZH, "Add Server…", "添加服务器…")) {
+                        Aria2FlowAppDelegate.shared?.showMainWindow()
                         store.openNewServerEditor()
                     }
                 }

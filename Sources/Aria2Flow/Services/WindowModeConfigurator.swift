@@ -51,6 +51,7 @@ struct WindowModeConfigurator: NSViewRepresentable {
         }
 
         func attach(to window: NSWindow) {
+            Aria2FlowAppDelegate.shared?.registerMainWindow(window)
             guard observedWindow !== window else { return }
             let center = NotificationCenter.default
             if let old = observedWindow {

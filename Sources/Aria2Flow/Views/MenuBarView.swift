@@ -4,6 +4,7 @@ import SwiftUI
 struct MenuBarView: View {
     @Bindable var store: AppStore
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @State private var quickURL: String = ""
 
     private var activeTasks: [DownloadTask] {
@@ -33,12 +34,29 @@ struct MenuBarView: View {
 
                 Spacer()
 
-                QuietIconButton(
-                    systemImage: "arrow.up.forward.app",
-                    helpText: tr(store.isZH, "Open Main Window", "打开主窗口")
-                ) {
-                    openWindow(id: "main")
-                    NSApp.activate(ignoringOtherApps: true)
+                HStack(spacing: 4) {
+                    QuietIconButton(
+                        systemImage: "gearshape",
+                        helpText: tr(store.isZH, "Settings…", "设置…")
+                    ) {
+                        Aria2FlowAppDelegate.shared?.prepareForWindowPresentation()
+                        openSettings()
+                        DispatchQueue.main.async {
+                            NSApp.activate(ignoringOtherApps: true)
+                        }
+                    }
+
+                    QuietIconButton(
+                        systemImage: "arrow.up.forward.app",
+                        helpText: tr(store.isZH, "Open Main Window", "打开主窗口")
+                    ) {
+                        if let delegate = Aria2FlowAppDelegate.shared {
+                            delegate.showMainWindow()
+                        } else {
+                            openWindow(id: "main")
+                            NSApp.activate(ignoringOtherApps: true)
+                        }
+                    }
                 }
             }
 
@@ -107,12 +125,14 @@ struct MenuBarView: View {
                                     isActive: task.status == .active,
                                     height: 4
                                 )
-                                Text(task.status == .active
-                                     ? ByteFormatting.compactSpeed(task.downloadSpeed)
-                                     : String(format: "%.0f%%", task.progress * 100))
+                                Text(task.isFetchingMetadata && task.downloadSpeed == 0
+                                     ? tr(store.isZH, "Metadata…", "元数据…")
+                                     : (task.status == .active
+                                        ? ByteFormatting.compactSpeed(task.downloadSpeed)
+                                        : String(format: "%.0f%%", task.progress * 100)))
                                     .font(.system(size: 10.5).monospacedDigit())
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 54, alignment: .trailing)
+                                    .frame(width: 62, alignment: .trailing)
                             }
                         }
                         .padding(8)

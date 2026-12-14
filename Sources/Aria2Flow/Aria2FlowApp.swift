@@ -8,13 +8,133 @@ extension Notification.Name {
 
 @MainActor
 final class Aria2FlowAppDelegate: NSObject, NSApplicationDelegate {
+    static weak var shared: Aria2FlowAppDelegate?
+
     var openMainWindowAction: (() -> Void)?
+    var keepRunningInMenuBarProvider: (() -> Bool)?
+    weak var mainWindow: NSWindow?
+    private var isTerminating = false
+
+    private var keepRunningInMenuBar: Bool {
+        if let provider = keepRunningInMenuBarProvider {
+            return provider()
+        }
+        if UserDefaults.standard.object(forKey: "aria2flow.keepRunningInMenuBar") == nil {
+            return true
+        }
+        return UserDefaults.standard.bool(forKey: "aria2flow.keepRunningInMenuBar")
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.shared = self
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(handleWindowWillClose(_:)), name: NSWindow.willCloseNotification, object: nil)
+        center.addObserver(self, selector: #selector(handleWindowDidBecomeKey(_:)), name: NSWindow.didBecomeKeyNotification, object: nil)
+        center.addObserver(self, selector: #selector(handleAppWillTerminate(_:)), name: NSApplication.willTerminateNotification, object: nil)
+    }
+
+    func registerMainWindow(_ window: NSWindow) {
+        mainWindow = window
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+        }
+    }
+
+    func showMainWindow() {
+        prepareForWindowPresentation()
+        openMainWindowAction?()
+        NotificationCenter.default.post(name: .aria2FlowReopenMainWindow, object: nil)
+        DispatchQueue.main.async { [weak self] in
+            NSApp.activate(ignoringOtherApps: true)
+            self?.mainWindow?.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    func prepareForWindowPresentation() {
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+    }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag {
-            openMainWindowAction?()
-            NotificationCenter.default.post(name: .aria2FlowReopenMainWindow, object: nil)
-            sender.activate(ignoringOtherApps: true)
+            showMainWindow()
+        }
+        return true
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        // Managed explicitly in handleWindowWillClose so MenuBarExtra's status-bar window
+        // never blocks termination when menu-bar-only background mode is disabled.
+        false
+    }
+
+    @objc private func handleAppWillTerminate(_ notification: Notification) {
+        isTerminating = true
+    }
+
+    @objc private func handleWindowDidBecomeKey(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow,
+              isStandardAppWindow(window) else {
+            return
+        }
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
+    @objc private func handleWindowWillClose(_ notification: Notification) {
+        guard !isTerminating,
+              let closingWindow = notification.object as? NSWindow,
+              isStandardAppWindow(closingWindow) else {
+            return
+        }
+
+        let isClosingMainWindow = (closingWindow === mainWindow)
+        let keepInMenuBar = keepRunningInMenuBar
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.isTerminating else { return }
+
+            let hasVisibleStandardWindow = NSApp.windows.contains { window in
+                window !== closingWindow
+                    && window.isVisible
+                    && !window.isMiniaturized
+                    && self.isStandardAppWindow(window)
+            }
+
+            if !keepInMenuBar {
+                if isClosingMainWindow || !hasVisibleStandardWindow {
+                    NSApp.terminate(nil)
+                }
+                return
+            }
+
+            if !hasVisibleStandardWindow {
+                if NSApp.activationPolicy() != .accessory {
+                    NSApp.setActivationPolicy(.accessory)
+                }
+            }
+        }
+    }
+
+    private func isStandardAppWindow(_ window: NSWindow) -> Bool {
+        if window === mainWindow {
+            return true
+        }
+        if window is NSPanel {
+            return false
+        }
+        guard window.level == .normal,
+              window.styleMask.contains(.titled),
+              window.sheetParent == nil else {
+            return false
+        }
+        let className = NSStringFromClass(type(of: window))
+        if className.contains("StatusBar") || className.contains("Popover") {
+            return false
         }
         return true
     }
@@ -34,6 +154,9 @@ struct Aria2FlowApp: App {
                 .onAppear {
                     appDelegate.openMainWindowAction = { [openWindow] in
                         openWindow(id: "main")
+                    }
+                    appDelegate.keepRunningInMenuBarProvider = { [store] in
+                        store.keepRunningInMenuBar
                     }
                     store.bootstrap()
                 }
@@ -55,15 +178,13 @@ struct Aria2FlowApp: App {
 
             CommandGroup(replacing: .newItem) {
                 Button(tr(store.isZH, "Add Download…", "添加下载…")) {
-                    openWindow(id: "main")
-                    NSApp.activate(ignoringOtherApps: true)
+                    appDelegate.showMainWindow()
                     store.showAddDownloadSheet = true
                 }
                 .keyboardShortcut("n", modifiers: .command)
 
                 Button(tr(store.isZH, "Add Server…", "添加服务器…")) {
-                    openWindow(id: "main")
-                    NSApp.activate(ignoringOtherApps: true)
+                    appDelegate.showMainWindow()
                     store.openNewServerEditor()
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
@@ -71,8 +192,7 @@ struct Aria2FlowApp: App {
 
             CommandGroup(after: .windowArrangement) {
                 Button(tr(store.isZH, "Show Main Window", "显示主窗口")) {
-                    openWindow(id: "main")
-                    NSApp.activate(ignoringOtherApps: true)
+                    appDelegate.showMainWindow()
                 }
                 .keyboardShortcut("0", modifiers: .command)
             }
@@ -147,6 +267,10 @@ struct Aria2FlowApp: App {
                     appDelegate.openMainWindowAction = { [openWindow] in
                         openWindow(id: "main")
                     }
+                    appDelegate.keepRunningInMenuBarProvider = { [store] in
+                        store.keepRunningInMenuBar
+                    }
+                    store.bootstrap()
                 }
         } label: {
             HStack(spacing: 4) {

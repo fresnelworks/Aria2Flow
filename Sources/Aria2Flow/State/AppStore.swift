@@ -127,6 +127,9 @@ final class AppStore {
     var deleteFilesWhenClearingFailed: Bool {
         didSet { UserDefaults.standard.set(deleteFilesWhenClearingFailed, forKey: "aria2flow.deleteFilesOnClearFailed") }
     }
+    var keepRunningInMenuBar: Bool {
+        didSet { UserDefaults.standard.set(keepRunningInMenuBar, forKey: "aria2flow.keepRunningInMenuBar") }
+    }
 
     var isZH: Bool { language.isChinese }
 
@@ -207,6 +210,11 @@ final class AppStore {
         self.autoStartLocalDaemon = UserDefaults.standard.bool(forKey: "aria2flow.autoStartLocal")
         self.customAria2cPath = UserDefaults.standard.string(forKey: "aria2flow.customAria2cPath") ?? ""
         self.deleteFilesWhenClearingFailed = UserDefaults.standard.bool(forKey: "aria2flow.deleteFilesOnClearFailed")
+        if UserDefaults.standard.object(forKey: "aria2flow.keepRunningInMenuBar") == nil {
+            self.keepRunningInMenuBar = true
+        } else {
+            self.keepRunningInMenuBar = UserDefaults.standard.bool(forKey: "aria2flow.keepRunningInMenuBar")
+        }
 
         let loaded = repository.loadProfiles()
         self.profiles = loaded
