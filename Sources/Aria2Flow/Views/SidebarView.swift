@@ -3,67 +3,23 @@ import SwiftUI
 
 struct SidebarView: View {
     @Bindable var store: AppStore
-    @Namespace private var filterNS
-    @Namespace private var serverNS
-    @State private var hoveredFilter: DownloadFilter?
-    @State private var hoveredServerID: UUID?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                // Downloads filter group — strictly monochrome icons, crisp sliding highlight
+                // Downloads filter group — strictly monochrome icons, exact 1:1 hover/click geometry
                 VStack(alignment: .leading, spacing: 2) {
                     sectionHeader(tr(store.isZH, "LIBRARY", "下载视图"))
 
                     ForEach(DownloadFilter.allCases) { filter in
-                        let isSelected = store.selectedFilter == filter
-                        let isHovered = hoveredFilter == filter
-                        let count = store.count(for: filter)
-
-                        Button {
+                        SidebarFilterRow(
+                            title: filter.title(zh: store.isZH),
+                            systemImage: symbolName(for: filter),
+                            count: store.count(for: filter),
+                            isSelected: store.selectedFilter == filter
+                        ) {
                             withAnimation(FlowMotion.snappy) {
                                 store.selectedFilter = filter
-                            }
-                        } label: {
-                            HStack(spacing: 9) {
-                                Image(systemName: symbolName(for: filter))
-                                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
-                                    .foregroundStyle(isSelected ? .primary : .secondary)
-                                    .frame(width: 18, alignment: .center)
-
-                                Text(filter.title(zh: store.isZH))
-                                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
-                                    .foregroundStyle(isSelected ? .primary : .secondary)
-                                    .lineLimit(1)
-
-                                Spacer(minLength: 4)
-
-                                if count > 0 {
-                                    Text("\(count)")
-                                        .font(.system(size: 11, weight: .medium).monospacedDigit())
-                                        .foregroundStyle(isSelected ? .primary : .tertiary)
-                                        .contentTransition(.numericText())
-                                        .animation(FlowMotion.snappy, value: count)
-                                }
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background {
-                                if isSelected {
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(Color.primary.opacity(0.09))
-                                        .matchedGeometryEffect(id: "sidebar-filter", in: filterNS)
-                                } else if isHovered {
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(Color.primary.opacity(0.045))
-                                }
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .onHover { hovering in
-                            withAnimation(FlowMotion.gentle) {
-                                hoveredFilter = hovering ? filter : (hoveredFilter == filter ? nil : hoveredFilter)
                             }
                         }
                     }
@@ -85,68 +41,22 @@ struct SidebarView: View {
 
                     ForEach(store.profiles) { profile in
                         let isSelected = profile.id == store.selectedServerID
-                        let isHovered = hoveredServerID == profile.id
-
-                        Button {
-                            withAnimation(FlowMotion.snappy) {
-                                store.selectServer(profile.id)
-                            }
-                        } label: {
-                            HStack(spacing: 8) {
-                                PulseDot(
-                                    color: serverDotColor(isSelected: isSelected),
-                                    isPulsing: isSelected && isActivelyTransferring,
-                                    size: 6.5
-                                )
-
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(profile.name)
-                                        .font(.system(size: 13, weight: isSelected ? .medium : .regular))
-                                        .foregroundStyle(isSelected ? .primary : .secondary)
-                                        .lineLimit(1)
-
-                                    Text(serverSubtitle(profile: profile, isSelected: isSelected))
-                                        .font(.system(size: 10.5).monospacedDigit())
-                                        .foregroundStyle(.tertiary)
-                                        .lineLimit(1)
+                        SidebarServerRow(
+                            name: profile.name,
+                            subtitle: serverSubtitle(profile: profile, isSelected: isSelected),
+                            dotColor: serverDotColor(isSelected: isSelected),
+                            isPulsing: isSelected && isActivelyTransferring,
+                            isSelected: isSelected,
+                            configureHelp: tr(store.isZH, "Configure Server", "配置服务器"),
+                            onSelect: {
+                                withAnimation(FlowMotion.snappy) {
+                                    store.selectServer(profile.id)
                                 }
-
-                                Spacer(minLength: 4)
-
-                                if isSelected || isHovered {
-                                    Button {
-                                        store.openEditServerEditor(profile)
-                                    } label: {
-                                        Image(systemName: "slider.horizontal.3")
-                                            .font(.system(size: 11))
-                                            .foregroundStyle(.secondary)
-                                            .frame(width: 22, height: 22)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .transition(.opacity)
-                                    .help(tr(store.isZH, "Configure Server", "配置服务器"))
-                                }
+                            },
+                            onConfigure: {
+                                store.openEditServerEditor(profile)
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 7)
-                            .background {
-                                if isSelected {
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(Color.primary.opacity(0.09))
-                                        .matchedGeometryEffect(id: "sidebar-server", in: serverNS)
-                                } else if isHovered {
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(Color.primary.opacity(0.045))
-                                }
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .onHover { hovering in
-                            withAnimation(FlowMotion.gentle) {
-                                hoveredServerID = hovering ? profile.id : (hoveredServerID == profile.id ? nil : hoveredServerID)
-                            }
-                        }
+                        )
                         .contextMenu {
                             Button(tr(store.isZH, "Edit Server…", "编辑服务器…")) {
                                 store.openEditServerEditor(profile)
@@ -223,5 +133,117 @@ struct SidebarView: View {
             return endpoints.isSecure ? "HTTPS / WSS" : "HTTP / WS"
         }
         return profile.rpcURLString
+    }
+}
+
+private struct SidebarFilterRow: View {
+    let title: String
+    let systemImage: String
+    let count: Int
+    let isSelected: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+    private let rowShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? .primary : .secondary)
+                    .frame(width: 18, alignment: .center)
+
+                Text(title)
+                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                    .foregroundStyle(isSelected ? .primary : .secondary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .foregroundStyle(isSelected ? .primary : .tertiary)
+                        .contentTransition(.numericText())
+                        .animation(FlowMotion.snappy, value: count)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                Color.primary.opacity(isSelected ? 0.11 : (isHovered ? 0.055 : 0.0)),
+                in: rowShape
+            )
+            .contentShape(rowShape)
+        }
+        .buttonStyle(.plain)
+        .contentShape(rowShape)
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.12)) {
+                isHovered = hovering
+            }
+        }
+    }
+}
+
+private struct SidebarServerRow: View {
+    let name: String
+    let subtitle: String
+    let dotColor: Color
+    let isPulsing: Bool
+    let isSelected: Bool
+    let configureHelp: String
+    let onSelect: () -> Void
+    let onConfigure: () -> Void
+
+    @State private var isHovered = false
+    private let rowShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+
+    var body: some View {
+        HStack(spacing: 8) {
+            PulseDot(color: dotColor, isPulsing: isPulsing, size: 6.5)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                    .foregroundStyle(isSelected ? .primary : .secondary)
+                    .lineLimit(1)
+
+                Text(subtitle)
+                    .font(.system(size: 10.5).monospacedDigit())
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            if isSelected || isHovered {
+                Button(action: onConfigure) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(configureHelp)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+        .background(
+            Color.primary.opacity(isSelected ? 0.11 : (isHovered ? 0.055 : 0.0)),
+            in: rowShape
+        )
+        .contentShape(rowShape)
+        .onTapGesture(perform: onSelect)
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.12)) {
+                isHovered = hovering
+            }
+        }
     }
 }
