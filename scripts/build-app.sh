@@ -12,13 +12,24 @@ CREATE_ARCHIVE="${CREATE_ARCHIVE:-0}"
 cd "$ROOT_DIR"
 
 echo "==> Building Aria2Flow ($VERSION, build $BUILD_NUMBER)..."
+UNIVERSAL_TMP=""
 if [[ "$UNIVERSAL" == "1" ]]; then
-    swift build -c release --arch arm64 --arch x86_64
-    BIN_DIR="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
-    BIN_PATH="$BIN_DIR/Aria2Flow"
-    if [[ ! -f "$BIN_PATH" && -f ".build/apple/Products/Release/Aria2Flow" ]]; then
-        BIN_PATH=".build/apple/Products/Release/Aria2Flow"
-    fi
+    # Build each slice separately with native SwiftPM and merge via lipo to avoid
+    # SwiftPM 6.0's legacy XCBuild bug with multi---arch + .swiftLanguageMode(.v6).
+    # Copy each slice out immediately since newer SwiftPM reuses a single Products/Release path.
+    mkdir -p "$ROOT_DIR/dist"
+    swift build -c release --arch arm64
+    ARM64_BIN="$(swift build -c release --arch arm64 --show-bin-path)/Aria2Flow"
+    cp "$ARM64_BIN" "$ROOT_DIR/dist/Aria2Flow-arm64"
+
+    swift build -c release --arch x86_64
+    X86_64_BIN="$(swift build -c release --arch x86_64 --show-bin-path)/Aria2Flow"
+    cp "$X86_64_BIN" "$ROOT_DIR/dist/Aria2Flow-x86_64"
+
+    UNIVERSAL_TMP="$ROOT_DIR/dist/Aria2Flow-universal"
+    lipo -create -output "$UNIVERSAL_TMP" "$ROOT_DIR/dist/Aria2Flow-arm64" "$ROOT_DIR/dist/Aria2Flow-x86_64"
+    rm -f "$ROOT_DIR/dist/Aria2Flow-arm64" "$ROOT_DIR/dist/Aria2Flow-x86_64"
+    BIN_PATH="$UNIVERSAL_TMP"
 else
     swift build -c release
     BIN_PATH="$(swift build -c release --show-bin-path)/Aria2Flow"
@@ -35,6 +46,9 @@ mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources" "$APP_DIR/Conte
 
 cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/Aria2Flow"
 chmod +x "$APP_DIR/Contents/MacOS/Aria2Flow"
+if [[ -n "$UNIVERSAL_TMP" ]]; then
+    rm -f "$UNIVERSAL_TMP"
+fi
 
 # Embed Sparkle.framework from SwiftPM artifact cache
 SPARKLE_FW="$(find "$ROOT_DIR/.build" -type d -name "Sparkle.framework" | head -n 1 || true)"
