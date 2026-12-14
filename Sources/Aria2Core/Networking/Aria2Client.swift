@@ -158,10 +158,18 @@ public actor Aria2Client {
 
     // MARK: - Snapshots & Lists
 
-    private static let statusKeys: [JSONValue] = [
+    private static let activeStatusKeys: [JSONValue] = [
         "gid", "status", "totalLength", "completedLength", "uploadLength",
         "downloadSpeed", "uploadSpeed", "connections", "numSeeders", "seeder",
         "dir", "bitfield", "numPieces", "pieceLength", "errorCode", "errorMessage",
+        "followedBy", "following", "belongsTo", "infoHash", "files", "bittorrent"
+    ].map(JSONValue.string)
+
+    /// Stopped/completed/failed records omit multi-KB `bitfield` and live transfer metrics,
+    /// cutting remote HTTPS snapshot payload size and JSON parsing overhead significantly.
+    private static let stoppedStatusKeys: [JSONValue] = [
+        "gid", "status", "totalLength", "completedLength", "uploadLength",
+        "dir", "errorCode", "errorMessage",
         "followedBy", "following", "belongsTo", "infoHash", "files", "bittorrent"
     ].map(JSONValue.string)
 
@@ -172,19 +180,19 @@ public actor Aria2Client {
         var calls: [JSONValue] = [
             .object([
                 "methodName": .string("aria2.tellActive"),
-                "params": .array([.array(Self.statusKeys)])
+                "params": .array([.array(Self.activeStatusKeys)])
             ])
         ]
         if waitingLimit > 0 {
             calls.append(.object([
                 "methodName": .string("aria2.tellWaiting"),
-                "params": .array([.int(0), .int(Int64(waitingLimit)), .array(Self.statusKeys)])
+                "params": .array([.int(0), .int(Int64(waitingLimit)), .array(Self.activeStatusKeys)])
             ]))
         }
         if stoppedLimit > 0 {
             calls.append(.object([
                 "methodName": .string("aria2.tellStopped"),
-                "params": .array([.int(-1), .int(Int64(stoppedLimit)), .array(Self.statusKeys)])
+                "params": .array([.int(-1), .int(Int64(stoppedLimit)), .array(Self.stoppedStatusKeys)])
             ]))
         }
         calls.append(.object([

@@ -33,7 +33,7 @@ struct DownloadListView: View {
                                 density: store.density,
                                 isSelected: isSelected,
                                 zh: store.isZH,
-                                canReveal: store.localURL(for: task) != nil,
+                                canReveal: store.canRevealTask(task),
                                 onSelect: { multi in
                                     handleSelection(gid: task.gid, additive: multi)
                                 },

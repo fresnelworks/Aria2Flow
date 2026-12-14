@@ -165,6 +165,7 @@ final class AppStore {
 
     // MARK: - Live Download State
     var tasks: [DownloadTask] = []
+    private(set) var filteredTasks: [DownloadTask] = []
     var filterCounts: [DownloadFilter: Int] = [:]
     var isClearingFailed: Bool = false
     var globalStat: GlobalStat = GlobalStat()
@@ -172,10 +173,18 @@ final class AppStore {
     var taskSpeedHistory: [String: [SpeedSample]] = [:]
 
     // MARK: - UI Navigation & Selection
-    var selectedFilter: DownloadFilter = .all
-    var searchQuery: String = ""
-    var sortOrder: DownloadSortOrder = .defaultOrder
-    var sortAscending: Bool = false
+    var selectedFilter: DownloadFilter = .all {
+        didSet { if oldValue != selectedFilter { recomputeDisplayedTasks() } }
+    }
+    var searchQuery: String = "" {
+        didSet { if oldValue != searchQuery { recomputeDisplayedTasks() } }
+    }
+    var sortOrder: DownloadSortOrder = .defaultOrder {
+        didSet { if oldValue != sortOrder { recomputeDisplayedTasks() } }
+    }
+    var sortAscending: Bool = false {
+        didSet { if oldValue != sortAscending { recomputeDisplayedTasks() } }
+    }
     var selectedTaskIDs: Set<String> = []
     var showInspector: Bool = false
     var showAddDownloadSheet: Bool = false
@@ -205,6 +214,8 @@ final class AppStore {
 
     private var client: Aria2Client?
     private var pollTask: Task<Void, Never>?
+    private var isRefreshingSnapshot: Bool = false
+    private var lastDockBadgeLabel: String?
     private var hasBootstrapped: Bool = false
     private var hasCompletedInitialSnapshot: Bool = false
     private var knownTaskGIDs: Set<String> = []
@@ -290,30 +301,41 @@ final class AppStore {
         return nil
     }
 
-    var filteredTasks: [DownloadTask] {
-        let byFilter = tasks.filter { task in
-            switch selectedFilter {
-            case .all: return true
-            case .downloading: return task.status == .active
-            case .waiting: return task.status == .waiting || task.status == .paused
-            case .completed: return task.status == .complete
-            case .failed: return task.status == .error || task.status == .removed
+    private func recomputeDisplayedTasks() {
+        let byFilter: [DownloadTask]
+        if selectedFilter == .all {
+            byFilter = tasks
+        } else {
+            byFilter = tasks.filter { task in
+                switch selectedFilter {
+                case .all: return true
+                case .downloading: return task.status == .active
+                case .waiting: return task.status == .waiting || task.status == .paused
+                case .completed: return task.status == .complete
+                case .failed: return task.status == .error || task.status == .removed
+                }
             }
         }
 
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let bySearch = query.isEmpty ? byFilter : byFilter.filter { task in
-            task.displayName.lowercased().contains(query)
-                || task.gid.lowercased().contains(query)
-                || (task.primaryURI?.lowercased().contains(query) ?? false)
-                || (task.errorMessage?.lowercased().contains(query) ?? false)
+        let bySearch: [DownloadTask]
+        if query.isEmpty {
+            bySearch = byFilter
+        } else {
+            bySearch = byFilter.filter { task in
+                task.displayName.lowercased().contains(query)
+                    || task.gid.lowercased().contains(query)
+                    || (task.primaryURI?.lowercased().contains(query) ?? false)
+                    || (task.errorMessage?.lowercased().contains(query) ?? false)
+            }
         }
 
+        let sorted: [DownloadTask]
         switch sortOrder {
         case .defaultOrder:
-            return sortAscending ? Array(bySearch.reversed()) : bySearch
+            sorted = sortAscending ? Array(bySearch.reversed()) : bySearch
         case .dateAdded:
-            return bySearch.sorted {
+            sorted = bySearch.sorted {
                 let lhs = timestampTracker.timestamp(for: $0.gid)
                 let rhs = timestampTracker.timestamp(for: $1.gid)
                 if lhs == rhs {
@@ -322,17 +344,26 @@ final class AppStore {
                 return sortAscending ? (lhs < rhs) : (lhs > rhs)
             }
         case .name:
-            return bySearch.sorted {
+            sorted = bySearch.sorted {
                 let cmp = $0.displayName.localizedStandardCompare($1.displayName)
                 return sortAscending ? (cmp == .orderedAscending) : (cmp == .orderedDescending)
             }
         case .progress:
-            return bySearch.sorted { sortAscending ? ($0.progress < $1.progress) : ($0.progress > $1.progress) }
+            sorted = bySearch.sorted { sortAscending ? ($0.progress < $1.progress) : ($0.progress > $1.progress) }
         case .speed:
-            return bySearch.sorted { sortAscending ? ($0.downloadSpeed < $1.downloadSpeed) : ($0.downloadSpeed > $1.downloadSpeed) }
+            sorted = bySearch.sorted { sortAscending ? ($0.downloadSpeed < $1.downloadSpeed) : ($0.downloadSpeed > $1.downloadSpeed) }
         case .size:
-            return bySearch.sorted { sortAscending ? ($0.totalLength < $1.totalLength) : ($0.totalLength > $1.totalLength) }
+            sorted = bySearch.sorted { sortAscending ? ($0.totalLength < $1.totalLength) : ($0.totalLength > $1.totalLength) }
         }
+
+        if filteredTasks != sorted {
+            filteredTasks = sorted
+        }
+    }
+
+    func canRevealTask(_ task: DownloadTask) -> Bool {
+        guard task.primaryPath != nil else { return false }
+        return selectedProfile.isLoopback || !selectedProfile.localMountPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var canDeleteLocalFilesOnSelectedServer: Bool {
@@ -397,6 +428,7 @@ final class AppStore {
         UserDefaults.standard.set(id.uuidString, forKey: "aria2flow.selectedServerID")
         selectedTaskIDs.removeAll()
         tasks.removeAll()
+        filteredTasks.removeAll()
         filterCounts.removeAll()
         globalStat = GlobalStat()
         globalSpeedHistory.removeAll()
@@ -440,18 +472,39 @@ final class AppStore {
 
     private func startPolling(intervalSeconds: Double) {
         pollTask?.cancel()
-        let intervalNanos = UInt64(max(0.5, intervalSeconds) * 1_000_000_000)
+        let baseInterval = max(0.5, intervalSeconds)
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: intervalNanos)
+                let sleepSeconds = self?.effectivePollInterval(baseInterval: baseInterval) ?? baseInterval
+                try? await Task.sleep(nanoseconds: UInt64(sleepSeconds * 1_000_000_000))
                 guard !Task.isCancelled else { return }
                 await self?.refreshNow()
             }
         }
     }
 
+    private func effectivePollInterval(baseInterval: Double) -> Double {
+        if case .error = connectionState {
+            return max(4.0, baseInterval * 4.0)
+        }
+        let hasActive = globalStat.numActive > 0
+        let windowVisible = Aria2FlowAppDelegate.shared?.hasVisibleMainWindow ?? true
+        switch (hasActive, windowVisible) {
+        case (true, true):
+            return baseInterval
+        case (true, false):
+            return max(2.0, baseInterval * 2.0)
+        case (false, true):
+            return max(3.0, baseInterval * 3.0)
+        case (false, false):
+            return max(5.0, baseInterval * 5.0)
+        }
+    }
+
     func refreshNow() async {
-        guard let client else { return }
+        guard let client, !isRefreshingSnapshot else { return }
+        isRefreshingSnapshot = true
+        defer { isRefreshingSnapshot = false }
         do {
             let snapshot = try await client.fetchSnapshot()
             applySnapshot(snapshot)
@@ -469,12 +522,18 @@ final class AppStore {
                 await refreshInspectorIfNeeded(for: selected, force: false)
             }
         } catch {
-            connectionState = .error(localizedErrorText(error, zh: isZH))
+            let msg = localizedErrorText(error, zh: isZH)
+            if case .error(let existing) = connectionState, existing == msg {
+                // Skip redundant @Observable invalidation while error persists
+            } else {
+                connectionState = .error(msg)
+            }
         }
     }
 
     private func applySnapshot(_ snapshot: Aria2Snapshot) {
-        timestampTracker.recordSeen(gids: snapshot.tasks.map(\.gid), now: snapshot.fetchedAt)
+        let gids = snapshot.tasks.map(\.gid)
+        timestampTracker.recordSeen(gids: gids, now: snapshot.fetchedAt)
 
         // Detect newly started & newly completed downloads (including tasks added externally via browser extensions)
         if hasCompletedInitialSnapshot {
@@ -497,26 +556,38 @@ final class AppStore {
             }
         }
         hasCompletedInitialSnapshot = true
-        knownTaskGIDs = Set(snapshot.tasks.map(\.gid))
+        knownTaskGIDs = Set(gids)
         knownActiveGIDs = Set(snapshot.tasks.filter { $0.status == .active }.map(\.gid))
 
-        self.tasks = snapshot.tasks
-        self.recomputeFilterCounts()
-        self.globalStat = snapshot.globalStat
+        // Diff before mutating @Observable properties so idle polls trigger zero SwiftUI view redraws
+        if self.tasks != snapshot.tasks {
+            self.tasks = snapshot.tasks
+            self.recomputeFilterCounts()
+            self.recomputeDisplayedTasks()
+        }
+        if self.globalStat != snapshot.globalStat {
+            self.globalStat = snapshot.globalStat
+        }
         self.updateDockBadge()
 
-        // Append speed sample (keep last 60 points)
+        // Append speed sample only while traffic is flowing (or once on transition to zero)
+        // so Swift Charts stops redrawing completely when idle at 0 B/s.
         let now = snapshot.fetchedAt
-        globalSpeedHistory.append(SpeedSample(
-            timestamp: now,
-            downloadBytesPerSec: snapshot.globalStat.downloadSpeed,
-            uploadBytesPerSec: snapshot.globalStat.uploadSpeed
-        ))
-        if globalSpeedHistory.count > 60 {
-            globalSpeedHistory.removeFirst(globalSpeedHistory.count - 60)
+        let hasTraffic = snapshot.globalStat.downloadSpeed > 0 || snapshot.globalStat.uploadSpeed > 0
+        let lastHadTraffic = (globalSpeedHistory.last?.downloadBytesPerSec ?? 0) > 0
+            || (globalSpeedHistory.last?.uploadBytesPerSec ?? 0) > 0
+        if hasTraffic || lastHadTraffic || globalSpeedHistory.count < 2 {
+            globalSpeedHistory.append(SpeedSample(
+                timestamp: now,
+                downloadBytesPerSec: snapshot.globalStat.downloadSpeed,
+                uploadBytesPerSec: snapshot.globalStat.uploadSpeed
+            ))
+            if globalSpeedHistory.count > 60 {
+                globalSpeedHistory.removeFirst(globalSpeedHistory.count - 60)
+            }
         }
 
-        let activeGIDs = Set(snapshot.tasks.map(\.gid))
+        let currentGIDSet = knownTaskGIDs
         for task in snapshot.tasks where task.status == .active || task.downloadSpeed > 0 || task.uploadSpeed > 0 {
             var list = taskSpeedHistory[task.gid] ?? []
             list.append(SpeedSample(
@@ -529,7 +600,9 @@ final class AppStore {
             }
             taskSpeedHistory[task.gid] = list
         }
-        taskSpeedHistory = taskSpeedHistory.filter { activeGIDs.contains($0.key) }
+        if taskSpeedHistory.keys.contains(where: { !currentGIDSet.contains($0) }) {
+            taskSpeedHistory = taskSpeedHistory.filter { currentGIDSet.contains($0.key) }
+        }
     }
 
     // MARK: - Server CRUD & Diagnostics
@@ -826,10 +899,12 @@ final class AppStore {
     }
 
     func updateDockBadge() {
-        if showDockIconSpeed && globalStat.downloadSpeed > 0 {
-            NSApp.dockTile.badgeLabel = ByteFormatting.compactSpeed(globalStat.downloadSpeed)
-        } else {
-            NSApp.dockTile.badgeLabel = nil
+        let newBadge: String? = (showDockIconSpeed && globalStat.downloadSpeed > 0)
+            ? ByteFormatting.compactSpeed(globalStat.downloadSpeed)
+            : nil
+        if lastDockBadgeLabel != newBadge {
+            lastDockBadgeLabel = newBadge
+            NSApp.dockTile.badgeLabel = newBadge
         }
     }
 

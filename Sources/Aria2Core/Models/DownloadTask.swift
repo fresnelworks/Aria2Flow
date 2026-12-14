@@ -150,6 +150,9 @@ public struct DownloadTask: Sendable, Hashable, Identifiable {
     public let infoHash: String?
     public let files: [DownloadFile]
     public let bittorrent: BitTorrentInfo?
+    /// Precomputed once at decode/init time so O(N log N) sorting, filtering, and row rendering
+    /// never re-parse URLs or file paths.
+    public let displayName: String
 
     public init(
         gid: String,
@@ -197,6 +200,12 @@ public struct DownloadTask: Sendable, Hashable, Identifiable {
         self.infoHash = infoHash
         self.files = files
         self.bittorrent = bittorrent
+        self.displayName = Self.computeDisplayName(
+            gid: gid,
+            dir: dir,
+            files: files,
+            bittorrent: bittorrent
+        )
     }
 
     public var isBitTorrent: Bool {
@@ -240,11 +249,16 @@ public struct DownloadTask: Sendable, Hashable, Identifiable {
         return nil
     }
 
-    public var displayName: String {
+    private static func computeDisplayName(
+        gid: String,
+        dir: String,
+        files: [DownloadFile],
+        bittorrent: BitTorrentInfo?
+    ) -> String {
         if let btName = bittorrent?.name, !btName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return btName
         }
-        if let path = primaryPath, !path.isEmpty {
+        if let path = files.first(where: { !$0.path.isEmpty })?.path {
             if path.hasPrefix("[METADATA]") {
                 return String(path.dropFirst("[METADATA]".count))
             }
@@ -253,7 +267,7 @@ public struct DownloadTask: Sendable, Hashable, Identifiable {
                 return relative
             }
         }
-        if let uri = primaryURI {
+        if let uri = files.first(where: { !($0.uris.first?.uri.isEmpty ?? true) })?.uris.first?.uri {
             if let extracted = Self.extractNameFromURI(uri), !extracted.isEmpty {
                 return extracted
             }

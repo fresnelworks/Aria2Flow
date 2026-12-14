@@ -60,23 +60,33 @@ struct FlowProgressBar: View {
     }
 }
 
+/// GPU-composited linear shimmer using Core Animation instead of a 30fps SwiftUI TimelineView,
+/// eliminating MainActor layout wakeups while keeping smooth motion on active progress bars.
 private struct ActiveProgressShimmer: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var sweep = false
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            let phase = CGFloat((t * 0.65).truncatingRemainder(dividingBy: 1.0))
+        if !reduceMotion {
             GeometryReader { geo in
                 let bandWidth = max(28, geo.size.width * 0.32)
                 LinearGradient(
-                    colors: [.clear, .white.opacity(0.45), .clear],
+                    colors: [.clear, .white.opacity(0.42), .clear],
                     startPoint: .leading,
                     endPoint: .trailing
                 )
                 .frame(width: bandWidth)
-                .offset(x: -bandWidth + (geo.size.width + bandWidth * 2) * phase)
+                .offset(x: sweep ? (geo.size.width + bandWidth) : -bandWidth)
+                .animation(
+                    .linear(duration: 1.65).repeatForever(autoreverses: false),
+                    value: sweep
+                )
+                .onAppear {
+                    sweep = true
+                }
             }
+            .allowsHitTesting(false)
         }
-        .allowsHitTesting(false)
     }
 }
 

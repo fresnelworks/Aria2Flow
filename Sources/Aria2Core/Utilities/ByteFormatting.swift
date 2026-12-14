@@ -1,24 +1,24 @@
 import Foundation
 
 public enum ByteFormatting {
+    private static let byteUnits = ["B", "KB", "MB", "GB", "TB", "PB"]
+    private static let compactUnits = ["B", "K", "M", "G", "T"]
+
     public static func bytes(_ count: Int64) -> String {
-        let value = Double(max(0, count))
-        let units = ["B", "KB", "MB", "GB", "TB", "PB"]
-        var scaled = value
+        if count <= 0 { return "0 B" }
+        if count < 1024 { return "\(count) B" }
+        var scaled = Double(count)
         var unitIdx = 0
-        while scaled >= 1024.0 && unitIdx < units.count - 1 {
+        while scaled >= 1024.0 && unitIdx < byteUnits.count - 1 {
             scaled /= 1024.0
             unitIdx += 1
         }
-        if unitIdx == 0 {
-            return "\(Int64(scaled)) B"
-        }
         if scaled >= 100 {
-            return String(format: "%.0f %@", scaled, units[unitIdx])
+            return "\(Int64(scaled.rounded())) \(byteUnits[unitIdx])"
         } else if scaled >= 10 {
-            return String(format: "%.1f %@", scaled, units[unitIdx])
+            return "\(formatOneDecimal(scaled)) \(byteUnits[unitIdx])"
         } else {
-            return String(format: "%.2f %@", scaled, units[unitIdx])
+            return "\(formatTwoDecimals(scaled)) \(byteUnits[unitIdx])"
         }
     }
 
@@ -33,18 +33,32 @@ public enum ByteFormatting {
         if bytesPerSecond <= 0 {
             return "0 B/s"
         }
-        let value = Double(bytesPerSecond)
-        let units = ["B", "K", "M", "G", "T"]
-        var scaled = value
+        if bytesPerSecond < 1024 {
+            return "\(bytesPerSecond)B/s"
+        }
+        var scaled = Double(bytesPerSecond)
         var idx = 0
-        while scaled >= 1024.0 && idx < units.count - 1 {
+        while scaled >= 1024.0 && idx < compactUnits.count - 1 {
             scaled /= 1024.0
             idx += 1
         }
-        if idx == 0 {
-            return "\(Int64(scaled))B/s"
+        if scaled >= 10 {
+            return "\(Int64(scaled.rounded()))\(compactUnits[idx])/s"
         }
-        return scaled >= 10 ? String(format: "%.0f%@/s", scaled, units[idx]) : String(format: "%.1f%@/s", scaled, units[idx])
+        return "\(formatOneDecimal(scaled))\(compactUnits[idx])/s"
+    }
+
+    @inline(__always)
+    private static func formatOneDecimal(_ value: Double) -> String {
+        let tenths = Int64((value * 10.0).rounded())
+        return "\(tenths / 10).\(tenths % 10)"
+    }
+
+    @inline(__always)
+    private static func formatTwoDecimals(_ value: Double) -> String {
+        let hundredths = Int64((value * 100.0).rounded())
+        let frac = hundredths % 100
+        return frac < 10 ? "\(hundredths / 100).0\(frac)" : "\(hundredths / 100).\(frac)"
     }
 
     public static func eta(_ seconds: Int64?) -> String {
@@ -67,23 +81,34 @@ public enum ByteFormatting {
         return "\(days)d \(remHours)h"
     }
 
-    /// Decodes aria2's hex-encoded piece bitfield into per-piece completion flags (MSB first).
+    /// Decodes aria2's hex-encoded piece bitfield into per-piece completion flags (MSB first)
+    /// directly over UTF-8 bytes with zero per-character String allocations.
     public static func decodeBitfield(_ hex: String, totalPieces: Int) -> [Bool] {
         guard !hex.isEmpty else { return [] }
+        let targetCount = totalPieces > 0 ? totalPieces : hex.utf8.count * 4
         var bits: [Bool] = []
-        bits.reserveCapacity(totalPieces > 0 ? totalPieces : hex.count * 4)
+        bits.reserveCapacity(targetCount)
 
-        for char in hex {
-            guard let nibble = Int(String(char), radix: 16) else { continue }
+        for byte in hex.utf8 {
+            let nibble: UInt8
+            switch byte {
+            case 0x30...0x39: nibble = byte - 0x30       // '0'...'9'
+            case 0x41...0x46: nibble = byte - 0x41 + 10  // 'A'...'F'
+            case 0x61...0x66: nibble = byte - 0x61 + 10  // 'a'...'f'
+            default: continue
+            }
             bits.append((nibble & 0x8) != 0)
             bits.append((nibble & 0x4) != 0)
             bits.append((nibble & 0x2) != 0)
             bits.append((nibble & 0x1) != 0)
+            if totalPieces > 0 && bits.count >= totalPieces {
+                if bits.count > totalPieces {
+                    bits.removeLast(bits.count - totalPieces)
+                }
+                break
+            }
         }
 
-        if totalPieces > 0 && bits.count > totalPieces {
-            return Array(bits.prefix(totalPieces))
-        }
         return bits
     }
 

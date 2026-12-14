@@ -72,13 +72,13 @@ struct ContentView: View {
                 ZStack(alignment: .bottom) {
                     HStack(spacing: 0) {
                         VStack(spacing: 0) {
-                            throughputHeroHeader
+                            ThroughputHeroHeader(store: store)
                             Divider().opacity(0.45)
 
                             DownloadListView(store: store)
 
                             Divider().opacity(0.45)
-                            statusBar
+                            StatusBarView(store: store)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -194,7 +194,8 @@ struct ContentView: View {
                 Button(tr(store.isZH, "Refresh Now", "立即刷新")) {
                     Task { await store.refreshNow() }
                 }
-                Menu(tr(store.isZH, "Language / 语言", "语言 / Language")) {
+                Divider()
+                Section(tr(store.isZH, "Language / 语言", "语言 / Language")) {
                     ForEach(AppLanguage.allCases) { lang in
                         Button {
                             store.language = lang
@@ -265,10 +266,14 @@ struct ContentView: View {
         .background(WindowTitlebarDragArea())
         .background(.bar.opacity(0.65))
     }
+}
 
-    // MARK: - Full Mode Live Throughput Hero Strip
+/// Isolated subview so 1-second speed ticks only re-render the throughput header
+/// without invalidating `ContentView`, `SidebarView`, or active toolbar menus.
+private struct ThroughputHeroHeader: View {
+    @Bindable var store: AppStore
 
-    private var throughputHeroHeader: some View {
+    var body: some View {
         HStack(spacing: 18) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(tr(store.isZH, "DOWNLOAD", "下载速度"))
@@ -354,10 +359,13 @@ struct ContentView: View {
         .padding(.vertical, 10)
         .background(.bar.opacity(0.5))
     }
+}
 
-    // MARK: - Quiet Bottom Status Bar
+/// Isolated bottom status bar so connection/count updates do not invalidate `ContentView`.
+private struct StatusBarView: View {
+    @Bindable var store: AppStore
 
-    private var statusBar: some View {
+    var body: some View {
         HStack(spacing: 10) {
             PulseDot(
                 color: statusDotColor,

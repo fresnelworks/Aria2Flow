@@ -14,9 +14,15 @@ final class Aria2FlowAppDelegate: NSObject, NSApplicationDelegate {
     var keepRunningInMenuBarProvider: (() -> Bool)?
     var onWillTerminate: (() -> Void)?
     var onOpenExternalURLs: (([URL]) -> Void)?
+    var onMainWindowBecameVisible: (() -> Void)?
     weak var mainWindow: NSWindow?
     private var isTerminating = false
     private var hasHandledInitialLaunchHide = false
+
+    var hasVisibleMainWindow: Bool {
+        guard let window = mainWindow else { return false }
+        return window.isVisible && !window.isMiniaturized
+    }
 
     private var startHiddenInMenuBar: Bool {
         UserDefaults.standard.bool(forKey: "aria2flow.startHiddenInMenuBar")
@@ -63,6 +69,7 @@ final class Aria2FlowAppDelegate: NSObject, NSApplicationDelegate {
         prepareForWindowPresentation()
         openMainWindowAction?()
         NotificationCenter.default.post(name: .aria2FlowReopenMainWindow, object: nil)
+        onMainWindowBecameVisible?()
         DispatchQueue.main.async { [weak self] in
             NSApp.activate(ignoringOtherApps: true)
             self?.mainWindow?.makeKeyAndOrderFront(nil)
@@ -193,6 +200,16 @@ struct Aria2FlowApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 390, height: 275)
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button(tr(store.isZH, "About Aria2Flow", "关于 Aria2Flow")) {
+                    appDelegate.prepareForWindowPresentation()
+                    openWindow(id: "about")
+                    DispatchQueue.main.async {
+                        NSApp.activate(ignoringOtherApps: true)
+                    }
+                }
+            }
+
             CommandGroup(after: .appInfo) {
                 if store.updater.isAvailable {
                     Button(tr(store.isZH, "Check for Updates…", "检查更新…")) {
@@ -318,6 +335,13 @@ struct Aria2FlowApp: App {
         }
         .menuBarExtraStyle(.window)
 
+        Window(tr(store.isZH, "About Aria2Flow", "关于 Aria2Flow"), id: "about") {
+            AboutView(zh: store.isZH)
+                .tint(FlowPalette.accent)
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
+
         Settings {
             SettingsView(store: store)
                 .tint(FlowPalette.accent)
@@ -338,6 +362,9 @@ struct Aria2FlowApp: App {
         }
         appDelegate.onOpenExternalURLs = { [store] urls in
             store.handleExternalURLs(urls)
+        }
+        appDelegate.onMainWindowBecameVisible = { [store] in
+            Task { await store.refreshNow() }
         }
     }
 }
