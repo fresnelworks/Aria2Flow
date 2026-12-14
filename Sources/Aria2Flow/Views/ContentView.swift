@@ -34,7 +34,7 @@ struct ContentView: View {
                     serverMenuPill
                 }
 
-                ToolbarItemGroup(placement: .automatic) {
+                ToolbarItem(placement: .primaryAction) {
                     modeToggleButton
                 }
             }

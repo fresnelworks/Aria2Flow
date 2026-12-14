@@ -15,26 +15,39 @@ struct MinimalView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            VStack(spacing: 0) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        createDownloadComposer
+            VStack(spacing: 12) {
+                // Compact Create Download bar
+                createBar
 
-                        if case .error(let message) = store.connectionState, activeDownloads.isEmpty {
-                            disconnectedCard(message: message)
-                        } else if activeDownloads.isEmpty {
-                            idleCard
-                        } else {
-                            activeSection
+                // Active transfers or Downie-style compact drop zone
+                if activeDownloads.isEmpty {
+                    dropZoneCard
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 6) {
+                            ForEach(activeDownloads) { task in
+                                CompactActiveRow(
+                                    task: task,
+                                    zh: store.isZH,
+                                    onPause: { Task { await store.pauseTasks([task]) } },
+                                    onResume: { Task { await store.resumeTasks([task]) } },
+                                    onRemove: { Task { await store.removeTasks([task]) } }
+                                )
+                                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                            }
                         }
+                        .animation(FlowMotion.snappy, value: activeDownloads.map(\.gid))
                     }
-                    .frame(maxWidth: 640)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 24)
-                    .padding(.top, 22)
-                    .padding(.bottom, 36)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+
+                // Compact single-line footer (connection status / live speed / quick fix if disconnected)
+                compactFooter
             }
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+            .padding(.bottom, 12)
 
             if let banner = store.bannerMessage {
                 FloatingToastView(
@@ -46,31 +59,11 @@ struct MinimalView: View {
                         }
                     }
                 )
-                .padding(.bottom, 18)
+                .padding(.bottom, 36)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(FlowMotion.snappy, value: store.bannerMessage)
-        .overlay {
-            if isDropTargeted {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(.ultraThinMaterial)
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(FlowPalette.accent, style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
-                    VStack(spacing: 8) {
-                        Image(systemName: "arrow.down.circle")
-                            .font(.system(size: 30, weight: .light))
-                            .foregroundStyle(FlowPalette.accent)
-                        Text(tr(store.isZH, "Drop link or .torrent to start downloading", "拖放链接或 .torrent 立即开始下载"))
-                            .font(.callout.weight(.medium))
-                    }
-                }
-                .padding(16)
-                .transition(.opacity.combined(with: .scale(scale: 0.98)))
-            }
-        }
-        .animation(FlowMotion.snappy, value: isDropTargeted)
         .onDrop(of: [.fileURL, .url, .plainText], isTargeted: $isDropTargeted) { providers in
             handleDrop(providers: providers)
         }
@@ -91,67 +84,164 @@ struct MinimalView: View {
         }
     }
 
-    // MARK: - Create New Download Composer
+    // MARK: - Compact Create Bar
 
-    private var createDownloadComposer: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "link")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.tertiary)
-
-                TextField(
-                    tr(store.isZH, "Paste URL or magnet link to download…", "粘贴下载链接或磁力链…"),
-                    text: $urlInput
-                )
-                .textFieldStyle(.plain)
-                .font(.system(size: 13.5))
-                .onSubmit(submitURL)
-
-                QuietIconButton(
-                    systemImage: "paperclip",
-                    helpText: tr(store.isZH, "Attach .torrent / .metalink", "选择 .torrent / .metalink")
-                ) {
-                    showFileImporter = true
-                }
-
-                QuietIconButton(
-                    systemImage: "slider.horizontal.3",
-                    helpText: tr(store.isZH, "More download options (⌘N)", "更多下载选项 (⌘N)")
-                ) {
-                    if !urlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        store.pendingDroppedURIs = [urlInput]
-                    }
-                    store.showAddDownloadSheet = true
-                }
-
-                Button(action: submitURL) {
-                    Group {
-                        if isSubmitting {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text(tr(store.isZH, "Download", "下载"))
-                                .font(.system(size: 12.5, weight: .semibold))
-                        }
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .background(
-                        canSubmit ? FlowPalette.accent : Color.secondary.opacity(0.28),
-                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    )
-                }
-                .buttonStyle(ScalePressButtonStyle())
-                .disabled(!canSubmit || isSubmitting)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(FlowPalette.subtleFill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(FlowPalette.hairline, lineWidth: 0.85)
+    private var createBar: some View {
+        HStack(spacing: 6) {
+            TextField(
+                tr(store.isZH, "Paste URL or magnet…", "粘贴链接或磁力链…"),
+                text: $urlInput
             )
+            .textFieldStyle(.plain)
+            .font(.system(size: 12.5))
+            .onSubmit(submitURL)
+
+            QuietIconButton(
+                systemImage: "paperclip",
+                helpText: tr(store.isZH, "Attach .torrent / .metalink", "选择 .torrent / .metalink")
+            ) {
+                showFileImporter = true
+            }
+
+            Button(action: submitURL) {
+                Group {
+                    if isSubmitting {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "arrow.down")
+                            .font(.system(size: 11.5, weight: .bold))
+                    }
+                }
+                .foregroundStyle(.white)
+                .frame(width: 26, height: 24)
+                .background(
+                    canSubmit ? FlowPalette.accent : Color.secondary.opacity(0.25),
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+            }
+            .buttonStyle(ScalePressButtonStyle())
+            .disabled(!canSubmit || isSubmitting)
+            .help(tr(store.isZH, "Start Download", "开始下载"))
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 5)
+        .padding(.vertical, 5)
+        .background(FlowPalette.subtleFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(FlowPalette.hairline, lineWidth: 0.8)
+        )
+    }
+
+    // MARK: - Downie-Style Compact Drop Zone
+
+    private var dropZoneCard: some View {
+        VStack(spacing: 10) {
+            Image(systemName: isDropTargeted ? "arrow.down.circle.fill" : "arrow.down.circle")
+                .font(.system(size: 26, weight: .light))
+                .foregroundStyle(isDropTargeted ? FlowPalette.accent : Color.secondary.opacity(0.5))
+                .scaleEffect(isDropTargeted ? 1.12 : 1.0)
+                .animation(FlowMotion.snappy, value: isDropTargeted)
+
+            VStack(spacing: 3) {
+                Text(
+                    isDropTargeted
+                        ? tr(store.isZH, "Release to Download", "松开以开始下载")
+                        : tr(store.isZH, "Drop links or .torrent here", "拖放链接或 .torrent 到此处")
+                )
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(isDropTargeted ? .primary : .secondary)
+
+                Text(tr(store.isZH, "or paste a URL above · ⌘N for options", "或在上方粘贴链接 · ⌘N 打开更多选项"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            isDropTargeted ? FlowPalette.accent.opacity(0.08) : FlowPalette.subtleFill.opacity(0.6),
+            in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(
+                    isDropTargeted ? FlowPalette.accent : Color.primary.opacity(0.11),
+                    style: StrokeStyle(lineWidth: isDropTargeted ? 1.5 : 1, dash: [5, 4])
+                )
+        )
+        .onTapGesture {
+            showFileImporter = true
+        }
+    }
+
+    // MARK: - Single-Line Footer
+
+    private var compactFooter: some View {
+        HStack(spacing: 8) {
+            PulseDot(
+                color: footerDotColor,
+                isPulsing: store.globalStat.downloadSpeed > 0 && footerDotColor == FlowPalette.success,
+                size: 6
+            )
+
+            if case .error = store.connectionState {
+                Text(tr(store.isZH, "Offline", "未连接"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                Button(tr(store.isZH, "Add HTTPS Server", "添加 HTTPS 服务器")) {
+                    store.openNewServerEditor()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.mini)
+
+                Button(tr(store.isZH, "Retry", "重试")) {
+                    Task { await store.connect(to: store.selectedServerID) }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            } else {
+                Text(connectedFooterText)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                Spacer()
+
+                if store.globalStat.downloadSpeed > 0 {
+                    Text("↓ \(ByteFormatting.speed(store.globalStat.downloadSpeed))")
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(FlowPalette.accent)
+                        .contentTransition(.numericText())
+                } else {
+                    Text(tr(store.isZH, "Idle", "空闲"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private var footerDotColor: Color {
+        switch store.connectionState {
+        case .connected: return FlowPalette.success
+        case .connecting: return FlowPalette.warning
+        case .error: return FlowPalette.danger
+        case .disconnected: return .secondary
+        }
+    }
+
+    private var connectedFooterText: String {
+        switch store.connectionState {
+        case .connected(let transport, _):
+            return "\(store.selectedProfile.name) · \(transport.rawValue)"
+        case .connecting:
+            return "\(store.selectedProfile.name) · \(tr(store.isZH, "Connecting…", "连接中…"))"
+        default:
+            return store.selectedProfile.name
         }
     }
 
@@ -176,128 +266,6 @@ struct MinimalView: View {
                 }
             }
         }
-    }
-
-    // MARK: - Active Downloads
-
-    private var activeSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(tr(store.isZH, "ACTIVE DOWNLOADS", "当前下载"))
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .tracking(0.6)
-                    .foregroundStyle(.tertiary)
-
-                Text("\(activeDownloads.count)")
-                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.tertiary)
-                    .contentTransition(.numericText())
-
-                Spacer()
-
-                if store.globalStat.downloadSpeed > 0 {
-                    Text("↓ \(ByteFormatting.speed(store.globalStat.downloadSpeed))")
-                        .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(FlowPalette.accent)
-                        .contentTransition(.numericText())
-                }
-            }
-            .padding(.horizontal, 2)
-
-            LazyVStack(spacing: 8) {
-                ForEach(activeDownloads) { task in
-                    MinimalActiveRow(
-                        task: task,
-                        zh: store.isZH,
-                        onPause: { Task { await store.pauseTasks([task]) } },
-                        onResume: { Task { await store.resumeTasks([task]) } },
-                        onRemove: { Task { await store.removeTasks([task]) } }
-                    )
-                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
-                }
-            }
-            .animation(FlowMotion.snappy, value: activeDownloads.map(\.gid))
-        }
-    }
-
-    private var idleCard: some View {
-        HStack(spacing: 12) {
-            PulseDot(color: FlowPalette.success, isPulsing: false, size: 6.5)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(tr(store.isZH, "No active downloads", "当前没有正在进行的下载"))
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Text(tr(store.isZH, "Paste a link above or drop a .torrent file anywhere in this window.", "在上方粘贴链接，或直接拖放 .torrent 文件到窗口中。"))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.tertiary)
-            }
-            Spacer()
-        }
-        .padding(16)
-        .background(FlowPalette.subtleFill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(FlowPalette.hairline, lineWidth: 0.75)
-        )
-    }
-
-    private func disconnectedCard(message: String) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                Circle()
-                    .fill(FlowPalette.danger)
-                    .frame(width: 7, height: 7)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(tr(store.isZH, "Server Not Connected", "服务器未连接"))
-                        .font(.system(size: 13.5, weight: .semibold))
-                    Text(message)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
-                Spacer()
-            }
-
-            HStack(spacing: 8) {
-                Button {
-                    store.openNewServerEditor()
-                } label: {
-                    Text(tr(store.isZH, "Add HTTPS Server", "添加 HTTPS 服务器"))
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(FlowPalette.accent, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                }
-                .buttonStyle(ScalePressButtonStyle())
-
-                Button(tr(store.isZH, "Edit Server", "编辑服务器")) {
-                    store.openEditServerEditor(store.selectedProfile)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
-
-                Button(tr(store.isZH, "Retry", "重试")) {
-                    Task { await store.connect(to: store.selectedServerID) }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
-
-                if store.selectedProfile.isLocalManaged {
-                    Button(tr(store.isZH, "Start Local aria2c", "启动本地 aria2c")) {
-                        Task { await store.startLocalDaemon() }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.regular)
-                }
-            }
-        }
-        .padding(16)
-        .background(FlowPalette.subtleFill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(FlowPalette.hairline, lineWidth: 0.75)
-        )
     }
 
     private func handleDrop(providers: [NSItemProvider]) -> Bool {
@@ -337,7 +305,8 @@ struct MinimalView: View {
     }
 }
 
-private struct MinimalActiveRow: View {
+/// Transmission/Safari-inspired ultra-compact active transfer row.
+private struct CompactActiveRow: View {
     let task: DownloadTask
     let zh: Bool
     let onPause: () -> Void
@@ -350,19 +319,17 @@ private struct MinimalActiveRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                PulseDot(color: tint, isPulsing: task.status == .active && task.downloadSpeed > 0, size: 6.5)
-
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 7) {
                 Text(task.displayName)
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(.system(size: 12.5, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.middle)
 
-                Spacer(minLength: 8)
+                Spacer(minLength: 6)
 
                 if isHovered {
-                    HStack(spacing: 2) {
+                    HStack(spacing: 1) {
                         if task.status == .paused {
                             QuietIconButton(systemImage: "play.fill", helpText: tr(zh, "Resume", "继续"), action: onResume)
                         } else {
@@ -370,54 +337,49 @@ private struct MinimalActiveRow: View {
                         }
                         QuietIconButton(systemImage: "xmark", helpText: tr(zh, "Remove", "移除"), roleColor: FlowPalette.danger, action: onRemove)
                     }
-                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                    .transition(.opacity)
+                } else {
+                    Text(task.status == .active
+                         ? ByteFormatting.compactSpeed(task.downloadSpeed)
+                         : (task.status == .paused ? tr(zh, "Paused", "已暂停") : tr(zh, "Waiting", "等待中")))
+                        .font(.system(size: 11.5, weight: .medium, design: .rounded).monospacedDigit())
+                        .foregroundStyle(task.status == .active ? FlowPalette.accent : .secondary)
+                        .contentTransition(.numericText())
                 }
-
-                Text(task.status == .active
-                     ? ByteFormatting.speed(task.downloadSpeed)
-                     : (task.status == .paused ? tr(zh, "Paused", "已暂停") : tr(zh, "Waiting", "等待中")))
-                    .font(.system(size: 12.5, weight: .semibold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(task.status == .active ? FlowPalette.accent : .secondary)
-                    .contentTransition(.numericText())
             }
 
             FlowProgressBar(
                 progress: task.progress,
                 tint: tint,
                 isActive: task.status == .active,
-                height: 4.5
+                height: 3.5
             )
 
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Text("\(ByteFormatting.bytes(task.completedLength)) / \(task.totalLength > 0 ? ByteFormatting.bytes(task.totalLength) : "—")")
-                    .font(.system(size: 11).monospacedDigit())
+                    .font(.system(size: 10.5).monospacedDigit())
                     .foregroundStyle(.secondary)
 
-                Text("·")
-                    .foregroundStyle(.quaternary)
+                Spacer()
 
                 Text(String(format: "%.0f%%", task.progress * 100))
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .contentTransition(.numericText())
 
                 if let eta = task.etaSeconds, task.status == .active {
-                    Text("·")
-                        .foregroundStyle(.quaternary)
-                    Text(ByteFormatting.eta(eta))
-                        .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(.secondary)
+                    Text("· \(ByteFormatting.eta(eta))")
+                        .font(.system(size: 10.5).monospacedDigit())
+                        .foregroundStyle(.tertiary)
                 }
-
-                Spacer()
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .background(isHovered ? FlowPalette.hoverFill : FlowPalette.subtleFill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .background(isHovered ? FlowPalette.hoverFill : FlowPalette.subtleFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(isHovered ? Color.primary.opacity(0.12) : FlowPalette.hairline, lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(isHovered ? Color.primary.opacity(0.12) : FlowPalette.hairline, lineWidth: 0.7)
         )
         .onHover { hovering in
             withAnimation(FlowMotion.gentle) {

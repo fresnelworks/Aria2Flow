@@ -8,10 +8,7 @@ struct Aria2FlowApp: App {
     var body: some Scene {
         WindowGroup("Aria2Flow", id: "main") {
             ContentView(store: store)
-                .frame(
-                    minWidth: store.viewMode == .minimal ? 560 : 860,
-                    minHeight: store.viewMode == .minimal ? 380 : 540
-                )
+                .background(WindowModeConfigurator(mode: store.viewMode))
                 .onAppear {
                     store.bootstrap()
                 }
@@ -19,8 +16,8 @@ struct Aria2FlowApp: App {
                     store.handleExternalURLs([url])
                 }
         }
-        .windowToolbarStyle(.unified(showsTitle: true))
-        .defaultSize(width: 720, height: 500)
+        .windowToolbarStyle(.unified(showsTitle: false))
+        .defaultSize(width: 420, height: 320)
         .commands {
             CommandGroup(after: .appInfo) {
                 if store.updater.isAvailable {
