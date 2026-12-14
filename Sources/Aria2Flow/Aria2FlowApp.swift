@@ -61,6 +61,11 @@ struct Aria2FlowApp: App {
                 Button(tr(store.isZH, "Resume All", "全部继续")) {
                     Task { await store.resumeAll() }
                 }
+                Button(tr(store.isZH, "Clear All Failed Downloads", "清空全部失败任务")) {
+                    Task { await store.clearAllFailed(deleteFiles: false) }
+                }
+                .disabled(store.count(for: .failed) == 0)
+
                 Button(tr(store.isZH, "Clear Completed / Stopped", "清理已完成与已停止")) {
                     Task { await store.purgeStopped() }
                 }

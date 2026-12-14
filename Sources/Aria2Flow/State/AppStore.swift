@@ -124,6 +124,9 @@ final class AppStore {
     var customAria2cPath: String {
         didSet { UserDefaults.standard.set(customAria2cPath, forKey: "aria2flow.customAria2cPath") }
     }
+    var deleteFilesWhenClearingFailed: Bool {
+        didSet { UserDefaults.standard.set(deleteFilesWhenClearingFailed, forKey: "aria2flow.deleteFilesOnClearFailed") }
+    }
 
     var isZH: Bool { language.isChinese }
 
@@ -135,6 +138,8 @@ final class AppStore {
 
     // MARK: - Live Download State
     var tasks: [DownloadTask] = []
+    var filterCounts: [DownloadFilter: Int] = [:]
+    var isClearingFailed: Bool = false
     var globalStat: GlobalStat = GlobalStat()
     var globalSpeedHistory: [SpeedSample] = []
     var taskSpeedHistory: [String: [SpeedSample]] = [:]
@@ -199,6 +204,7 @@ final class AppStore {
 
         self.autoStartLocalDaemon = UserDefaults.standard.bool(forKey: "aria2flow.autoStartLocal")
         self.customAria2cPath = UserDefaults.standard.string(forKey: "aria2flow.customAria2cPath") ?? ""
+        self.deleteFilesWhenClearingFailed = UserDefaults.standard.bool(forKey: "aria2flow.deleteFilesOnClearFailed")
 
         let loaded = repository.loadProfiles()
         self.profiles = loaded
@@ -259,14 +265,38 @@ final class AppStore {
         }
     }
 
+    var canDeleteLocalFilesOnSelectedServer: Bool {
+        selectedProfile.isLoopback || !selectedProfile.localMountPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var failedTasks: [DownloadTask] {
+        tasks.filter { $0.status.isFailed }
+    }
+
     func count(for filter: DownloadFilter) -> Int {
-        switch filter {
-        case .all: return tasks.count
-        case .downloading: return tasks.filter { $0.status == .active }.count
-        case .waiting: return tasks.filter { $0.status == .waiting || $0.status == .paused }.count
-        case .completed: return tasks.filter { $0.status == .complete }.count
-        case .failed: return tasks.filter { $0.status == .error || $0.status == .removed }.count
+        filterCounts[filter] ?? 0
+    }
+
+    private func recomputeFilterCounts() {
+        var downloading = 0
+        var waiting = 0
+        var completed = 0
+        var failed = 0
+        for task in tasks {
+            switch task.status {
+            case .active: downloading += 1
+            case .waiting, .paused: waiting += 1
+            case .complete: completed += 1
+            case .error, .removed: failed += 1
+            }
         }
+        filterCounts = [
+            .all: tasks.count,
+            .downloading: downloading,
+            .waiting: waiting,
+            .completed: completed,
+            .failed: failed,
+        ]
     }
 
     // MARK: - Lifecycle
@@ -295,6 +325,7 @@ final class AppStore {
         UserDefaults.standard.set(id.uuidString, forKey: "aria2flow.selectedServerID")
         selectedTaskIDs.removeAll()
         tasks.removeAll()
+        filterCounts.removeAll()
         globalStat = GlobalStat()
         globalSpeedHistory.removeAll()
         taskSpeedHistory.removeAll()
@@ -382,6 +413,7 @@ final class AppStore {
         knownActiveGIDs = Set(snapshot.tasks.filter { $0.status == .active }.map(\.gid))
 
         self.tasks = snapshot.tasks
+        self.recomputeFilterCounts()
         self.globalStat = snapshot.globalStat
 
         // Append speed sample (keep last 60 points)
@@ -599,6 +631,64 @@ final class AppStore {
         do {
             try await client.purgeDownloadResult()
             showBanner(tr(isZH, "Cleared completed/stopped records", "已清理已完成与已停止记录"))
+            await refreshNow()
+        } catch {
+            showBanner(error.localizedDescription, isError: true)
+        }
+    }
+
+    func clearAllFailed(deleteFiles: Bool) async {
+        guard let client, !isClearingFailed else { return }
+        let targets = failedTasks
+        guard !targets.isEmpty else { return }
+
+        isClearingFailed = true
+        defer { isClearingFailed = false }
+
+        do {
+            let clearedCount = try await client.clearFailedResults(from: targets)
+            let clearedGIDs = Set(targets.map(\.gid))
+            selectedTaskIDs.subtract(clearedGIDs)
+            tasks.removeAll { clearedGIDs.contains($0.gid) }
+            recomputeFilterCounts()
+
+            if deleteFiles {
+                let profile = selectedProfile
+                let report = await Task.detached(priority: .userInitiated) {
+                    LocalFileCleaner.deleteFiles(for: targets, profile: profile, preferTrash: true)
+                }.value
+
+                let totalDeleted = report.deletedFileCount + report.deletedControlFileCount
+                if !report.errors.isEmpty {
+                    showBanner(
+                        tr(
+                            isZH,
+                            "Cleared \(clearedCount) failed · deleted \(totalDeleted) file(s) (\(report.errors.count) failed)",
+                            "已清空 \(clearedCount) 个失败任务 · 删除 \(totalDeleted) 个文件（\(report.errors.count) 个删除失败）"
+                        ),
+                        isError: true
+                    )
+                } else if report.unmappedTaskCount > 0 && totalDeleted == 0 {
+                    showBanner(
+                        tr(
+                            isZH,
+                            "Cleared \(clearedCount) failed · set Local Mount Path in Server Settings to delete remote files",
+                            "已清空 \(clearedCount) 个失败任务 · 如需删除远程文件请在服务器设置中配置本地挂载路径"
+                        )
+                    )
+                } else {
+                    showBanner(
+                        tr(
+                            isZH,
+                            "Cleared \(clearedCount) failed · deleted \(totalDeleted) file(s)",
+                            "已清空 \(clearedCount) 个失败任务 · 已删除 \(totalDeleted) 个文件"
+                        )
+                    )
+                }
+            } else {
+                showBanner(tr(isZH, "Cleared \(clearedCount) failed download(s)", "已清空 \(clearedCount) 个失败任务"))
+            }
+
             await refreshNow()
         } catch {
             showBanner(error.localizedDescription, isError: true)

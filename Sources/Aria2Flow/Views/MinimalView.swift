@@ -400,7 +400,15 @@ private struct CompactActiveRow: View {
 
                 Spacer(minLength: 6)
 
-                if isHovered {
+                // Fixed-width trailing slot prevents filename from shifting on hover
+                ZStack(alignment: .trailing) {
+                    Text(task.status == .active
+                         ? ByteFormatting.compactSpeed(task.downloadSpeed)
+                         : (task.status == .paused ? tr(zh, "Paused", "已暂停") : tr(zh, "Waiting", "等待中")))
+                        .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
+                        .foregroundStyle(task.status == .active ? FlowPalette.accent : .secondary)
+                        .opacity(isHovered ? 0 : 1)
+
                     HStack(spacing: 1) {
                         if task.status == .paused {
                             QuietIconButton(systemImage: "play.fill", helpText: tr(zh, "Resume", "继续"), action: onResume)
@@ -409,15 +417,10 @@ private struct CompactActiveRow: View {
                         }
                         QuietIconButton(systemImage: "xmark", helpText: tr(zh, "Remove", "移除"), roleColor: FlowPalette.danger, action: onRemove)
                     }
-                    .transition(.opacity)
-                } else {
-                    Text(task.status == .active
-                         ? ByteFormatting.compactSpeed(task.downloadSpeed)
-                         : (task.status == .paused ? tr(zh, "Paused", "已暂停") : tr(zh, "Waiting", "等待中")))
-                        .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
-                        .foregroundStyle(task.status == .active ? FlowPalette.accent : .secondary)
-                        .contentTransition(.numericText())
+                    .opacity(isHovered ? 1 : 0)
+                    .allowsHitTesting(isHovered)
                 }
+                .frame(width: 66, height: 24, alignment: .trailing)
             }
 
             FlowProgressBar(

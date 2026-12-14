@@ -6,15 +6,26 @@ struct DownloadListView: View {
     @Bindable var store: AppStore
     @State private var isDropTargeted = false
 
+    private var failedCount: Int {
+        store.count(for: .failed)
+    }
+
     var body: some View {
-        Group {
-            if case .error(let message) = store.connectionState, store.tasks.isEmpty {
-                connectionErrorHero(message: message)
-            } else if store.filteredTasks.isEmpty {
-                emptyStateHero
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: store.density == .comfortable ? 8 : 4) {
+        VStack(spacing: 0) {
+            // One-click Clear All Failed bar (shown in Failed view whenever failed tasks exist)
+            if store.selectedFilter == .failed && failedCount > 0 {
+                failedBulkActionBar
+                Divider().opacity(0.45)
+            }
+
+            Group {
+                if case .error(let message) = store.connectionState, store.tasks.isEmpty {
+                    connectionErrorHero(message: message)
+                } else if store.filteredTasks.isEmpty {
+                    emptyStateHero
+                } else {
+                    // Native macOS NSTableView-backed List for true cell virtualization & 120fps scrolling
+                    List {
                         ForEach(store.filteredTasks) { task in
                             let isSelected = store.selectedTaskIDs.contains(task.gid)
                             DownloadCardRow(
@@ -32,24 +43,26 @@ struct DownloadListView: View {
                                 onReveal: { store.revealInFinder(task) },
                                 onRemove: { Task { await store.removeTasks([task]) } }
                             )
+                            .equatable()
+                            .listRowInsets(EdgeInsets(
+                                top: store.density == .comfortable ? 4 : 2,
+                                leading: 14,
+                                bottom: store.density == .comfortable ? 4 : 2,
+                                trailing: 14
+                            ))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
                             .contextMenu {
                                 taskContextMenu(for: task)
                             }
-                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .animation(FlowMotion.snappy, value: store.filteredTasks.map(\.gid))
-                }
-                .onTapGesture {
-                    withAnimation(FlowMotion.gentle) {
-                        store.selectedTaskIDs.removeAll()
-                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay {
             if isDropTargeted {
                 ZStack {
@@ -73,6 +86,65 @@ struct DownloadListView: View {
         .onDrop(of: [.fileURL, .url, .plainText], isTargeted: $isDropTargeted) { providers in
             handleDrop(providers: providers)
         }
+    }
+
+    // MARK: - One-Click Clear All Failed Bar
+
+    private var failedBulkActionBar: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(FlowPalette.danger)
+                    .frame(width: 6.5, height: 6.5)
+                Text(tr(store.isZH, "\(failedCount) failed download(s)", "\(failedCount) 个失败任务"))
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
+            }
+
+            Spacer()
+
+            Toggle(
+                tr(store.isZH, "Also delete files", "同时删除文件"),
+                isOn: $store.deleteFilesWhenClearingFailed
+            )
+            .toggleStyle(.checkbox)
+            .font(.system(size: 11.5))
+            .foregroundStyle(store.canDeleteLocalFilesOnSelectedServer ? .secondary : .tertiary)
+            .disabled(!store.canDeleteLocalFilesOnSelectedServer)
+            .help(
+                store.canDeleteLocalFilesOnSelectedServer
+                    ? tr(store.isZH, "Move partial files and .aria2 control files to Trash when clearing", "清空时同时将未完成文件和 .aria2 控制文件移至废纸篓")
+                    : tr(store.isZH, "Configure a Local Mount Path in Server Settings to delete remote files", "在服务器设置中配置「本地挂载路径」后即可同时删除远程文件")
+            )
+
+            Button {
+                let shouldDelete = store.canDeleteLocalFilesOnSelectedServer && store.deleteFilesWhenClearingFailed
+                Task {
+                    await store.clearAllFailed(deleteFiles: shouldDelete)
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    if store.isClearingFailed {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "trash")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    Text(tr(store.isZH, "Clear All Failed", "一键清空失败任务"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5)
+                .background(FlowPalette.danger, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+            .buttonStyle(ScalePressButtonStyle())
+            .disabled(store.isClearingFailed)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(FlowPalette.danger.opacity(0.05))
     }
 
     private func handleSelection(gid: String, additive: Bool) {
@@ -289,9 +361,9 @@ struct DownloadListView: View {
     }
 }
 
-// MARK: - Crafted Download Card Row
+// MARK: - Virtualized, Zero-Shapeshift Download Card Row
 
-private struct DownloadCardRow: View {
+private struct DownloadCardRow: View, Equatable {
     let task: DownloadTask
     let density: ListDensity
     let isSelected: Bool
@@ -306,11 +378,24 @@ private struct DownloadCardRow: View {
 
     @State private var isHovered = false
 
+    nonisolated static func == (lhs: DownloadCardRow, rhs: DownloadCardRow) -> Bool {
+        lhs.task == rhs.task
+            && lhs.density == rhs.density
+            && lhs.isSelected == rhs.isSelected
+            && lhs.zh == rhs.zh
+            && lhs.canReveal == rhs.canReveal
+    }
+
     private var tint: Color {
         FlowPalette.statusColor(task.status, isSeeder: task.isSeeder)
     }
 
+    private var showActions: Bool {
+        isHovered || isSelected
+    }
+
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: density == .comfortable ? 11 : 8, style: .continuous)
         Group {
             if density == .compact {
                 compactContent
@@ -320,18 +405,17 @@ private struct DownloadCardRow: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, density == .comfortable ? 11 : 7)
-        .background(cardBackground, in: RoundedRectangle(cornerRadius: density == .comfortable ? 11 : 8, style: .continuous))
+        .background(cardBackground, in: shape)
         .overlay(
-            RoundedRectangle(cornerRadius: density == .comfortable ? 11 : 8, style: .continuous)
-                .strokeBorder(borderColor, lineWidth: isSelected ? 1.2 : 0.7)
+            shape.strokeBorder(borderColor, lineWidth: isSelected ? 1.2 : 0.7)
         )
-        .contentShape(Rectangle())
+        .contentShape(shape)
         .onTapGesture {
             let cmdPressed = NSEvent.modifierFlags.contains(.command)
             onSelect(cmdPressed)
         }
         .onHover { hovering in
-            withAnimation(FlowMotion.gentle) {
+            withAnimation(.easeOut(duration: 0.12)) {
                 isHovered = hovering
             }
         }
@@ -360,7 +444,6 @@ private struct DownloadCardRow: View {
     private var comfortableContent: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 10) {
-                // Single subtle status indicator dot (no noisy rainbow icon pack)
                 PulseDot(
                     color: tint,
                     isPulsing: task.status == .active && task.downloadSpeed > 0,
@@ -384,26 +467,28 @@ private struct DownloadCardRow: View {
 
                 Spacer(minLength: 8)
 
-                // Hover-revealed quiet monochrome controls
-                if isHovered || isSelected {
-                    hoverActionCluster
-                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
-                }
+                // Fixed-width reserved action slot: fades opacity only, zero horizontal/vertical shapeshift on hover
+                hoverActionCluster
+                    .frame(width: 56, alignment: .trailing)
+                    .opacity(showActions ? 1 : 0)
+                    .allowsHitTesting(showActions)
 
-                // Right-aligned live rate or quiet state text
-                if task.status == .active {
-                    Text(ByteFormatting.speed(task.downloadSpeed))
-                        .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(FlowPalette.accent)
-                        .contentTransition(.numericText())
-                } else {
-                    Text(localizedStatus)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(task.status.isFailed ? FlowPalette.danger : .secondary)
+                // Fixed-width trailing metric/status so nothing shifts across rows or ticks
+                Group {
+                    if task.status == .active {
+                        Text(ByteFormatting.speed(task.downloadSpeed))
+                            .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(FlowPalette.accent)
+                            .contentTransition(.numericText())
+                    } else {
+                        Text(localizedStatus)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(task.status.isFailed ? FlowPalette.danger : .secondary)
+                    }
                 }
+                .frame(minWidth: 68, alignment: .trailing)
             }
 
-            // Custom luminous progress track
             FlowProgressBar(
                 progress: task.progress,
                 tint: tint,
@@ -411,7 +496,6 @@ private struct DownloadCardRow: View {
                 height: 4.5
             )
 
-            // Secondary metadata row
             HStack(spacing: 8) {
                 Text("\(ByteFormatting.bytes(task.completedLength)) / \(task.totalLength > 0 ? ByteFormatting.bytes(task.totalLength) : "—")")
                     .font(.system(size: 11).monospacedDigit())
@@ -423,7 +507,6 @@ private struct DownloadCardRow: View {
                 Text(String(format: "%.0f%%", task.progress * 100))
                     .font(.system(size: 11, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .contentTransition(.numericText())
 
                 if task.status == .active {
                     if let eta = task.etaSeconds {
@@ -476,10 +559,11 @@ private struct DownloadCardRow: View {
 
             Spacer(minLength: 8)
 
-            if isHovered || isSelected {
-                hoverActionCluster
-                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
-            }
+            // Fixed-width reserved action slot: fades in place with zero layout shift
+            hoverActionCluster
+                .frame(width: 56, alignment: .trailing)
+                .opacity(showActions ? 1 : 0)
+                .allowsHitTesting(showActions)
 
             FlowProgressBar(
                 progress: task.progress,

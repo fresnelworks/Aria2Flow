@@ -343,10 +343,27 @@ public actor Aria2Client {
 
     public func removeDownloadResult(gids: [String]) async throws {
         guard !gids.isEmpty else { return }
-        let calls: [JSONValue] = gids.map { gid in
-            .object(["methodName": .string("aria2.removeDownloadResult"), "params": .array([.string(gid)])])
+        // Batch into chunks of 100 so clearing hundreds of failed downloads never exceeds RPC payload limits.
+        let chunkSize = 100
+        var offset = 0
+        while offset < gids.count {
+            let end = min(offset + chunkSize, gids.count)
+            let batch = gids[offset..<end]
+            let calls: [JSONValue] = batch.map { gid in
+                .object(["methodName": .string("aria2.removeDownloadResult"), "params": .array([.string(gid)])])
+            }
+            _ = try await transport.send(method: "system.multicall", params: [.array(calls)])
+            offset = end
         }
-        _ = try await transport.send(method: "system.multicall", params: [.array(calls)])
+    }
+
+    /// Removes only failed (`error` or `removed`) download results from aria2 while leaving completed items intact.
+    @discardableResult
+    public func clearFailedResults(from tasks: [DownloadTask]) async throws -> Int {
+        let failedGIDs = tasks.filter { $0.status.isFailed }.map(\.gid)
+        guard !failedGIDs.isEmpty else { return 0 }
+        try await removeDownloadResult(gids: failedGIDs)
+        return failedGIDs.count
     }
 
     public func purgeDownloadResult() async throws {
