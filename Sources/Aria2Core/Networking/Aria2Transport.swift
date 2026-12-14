@@ -214,14 +214,15 @@ public final class HTTPJSONRPCTransport: Aria2Transport, @unchecked Sendable {
     }
 
     public func close() async {
-        stateLock.lock()
-        guard !isClosed else {
-            stateLock.unlock()
-            return
+        closeSync()
+    }
+
+    private func closeSync() {
+        stateLock.withLock {
+            guard !isClosed else { return }
+            isClosed = true
+            session.invalidateAndCancel()
         }
-        isClosed = true
-        session.invalidateAndCancel()
-        stateLock.unlock()
     }
 }
 
