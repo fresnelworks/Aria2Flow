@@ -8,6 +8,7 @@ struct Aria2FlowApp: App {
     var body: some Scene {
         WindowGroup("Aria2Flow", id: "main") {
             ContentView(store: store)
+                .tint(FlowPalette.accent)
                 .background(WindowModeConfigurator(mode: store.viewMode))
                 .onAppear {
                     store.bootstrap()
@@ -84,6 +85,7 @@ struct Aria2FlowApp: App {
 
         MenuBarExtra {
             MenuBarView(store: store)
+                .tint(FlowPalette.accent)
         } label: {
             HStack(spacing: 4) {
                 Image(nsImage: MenuBarFlowIcon.templateImage)
@@ -97,6 +99,7 @@ struct Aria2FlowApp: App {
 
         Settings {
             SettingsView(store: store)
+                .tint(FlowPalette.accent)
         }
     }
 }

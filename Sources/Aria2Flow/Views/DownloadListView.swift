@@ -120,19 +120,11 @@ struct DownloadListView: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
-                        .background(
-                            LinearGradient(
-                                colors: [FlowPalette.accentCyan.opacity(0.95), FlowPalette.accent],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        )
+                        .background(FlowPalette.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(.white.opacity(0.22), lineWidth: 0.75)
+                                .strokeBorder(.white.opacity(0.14), lineWidth: 0.75)
                         )
-                        .shadow(color: FlowPalette.accent.opacity(0.32), radius: 8, y: 3)
                 }
                 .buttonStyle(ScalePressButtonStyle())
 
@@ -193,19 +185,11 @@ struct DownloadListView: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
-                        .background(
-                            LinearGradient(
-                                colors: [FlowPalette.accentCyan.opacity(0.95), FlowPalette.accent],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        )
+                        .background(FlowPalette.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(.white.opacity(0.22), lineWidth: 0.75)
+                                .strokeBorder(.white.opacity(0.14), lineWidth: 0.75)
                         )
-                        .shadow(color: FlowPalette.accent.opacity(0.32), radius: 8, y: 3)
                 }
                 .buttonStyle(ScalePressButtonStyle())
             } else {

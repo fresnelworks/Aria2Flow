@@ -8,8 +8,8 @@ enum FlowMotion {
 }
 
 enum FlowPalette {
-    static let accent = Color(red: 0.14, green: 0.50, blue: 0.98)
-    static let accentCyan = Color(red: 0.24, green: 0.72, blue: 0.98)
+    /// Unified single brand cobalt matching AppIcon (`#155EEF`, sRGB 0.082 / 0.369 / 0.937).
+    static let accent = Color(.sRGB, red: 0.082, green: 0.369, blue: 0.937, opacity: 1.0)
     static let success = Color(red: 0.18, green: 0.74, blue: 0.48)
     static let warning = Color(red: 0.93, green: 0.62, blue: 0.16)
     static let danger = Color(red: 0.92, green: 0.28, blue: 0.30)
@@ -45,13 +45,7 @@ struct FlowProgressBar: View {
                     .fill(Color.primary.opacity(0.08))
 
                 Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [tint.opacity(0.85), tint],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
+                    .fill(tint)
                     .frame(width: fillWidth)
                     .overlay {
                         if isActive && clamped > 0.02 && clamped < 0.995 {
@@ -325,13 +319,7 @@ struct AppIconMarkView: View {
                     .antialiased(true)
             } else {
                 RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [FlowPalette.accentCyan, FlowPalette.accent],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+                    .fill(FlowPalette.accent)
                     .overlay {
                         Image(systemName: "arrow.down")
                             .font(.system(size: size * 0.42, weight: .bold))
