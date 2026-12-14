@@ -1,0 +1,770 @@
+import AppKit
+import Aria2Core
+import Foundation
+import Observation
+
+enum DownloadFilter: String, CaseIterable, Identifiable, Hashable {
+    case all
+    case downloading
+    case waiting
+    case completed
+    case failed
+
+    var id: String { rawValue }
+
+    func title(zh: Bool) -> String {
+        switch self {
+        case .all: return tr(zh, "All Downloads", "全部下载")
+        case .downloading: return tr(zh, "Downloading", "下载中")
+        case .waiting: return tr(zh, "Waiting & Paused", "等待与暂停")
+        case .completed: return tr(zh, "Completed", "已完成")
+        case .failed: return tr(zh, "Failed & Removed", "失败与已移除")
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .all: return "tray.full"
+        case .downloading: return "arrow.down.circle.fill"
+        case .waiting: return "pause.circle"
+        case .completed: return "checkmark.circle.fill"
+        case .failed: return "exclamationmark.triangle.fill"
+        }
+    }
+}
+
+enum DownloadSortOrder: String, CaseIterable, Identifiable {
+    case defaultOrder
+    case name
+    case progress
+    case speed
+    case size
+
+    var id: String { rawValue }
+
+    func title(zh: Bool) -> String {
+        switch self {
+        case .defaultOrder: return tr(zh, "Default", "默认")
+        case .name: return tr(zh, "Name", "名称")
+        case .progress: return tr(zh, "Progress", "进度")
+        case .speed: return tr(zh, "Speed", "速度")
+        case .size: return tr(zh, "Size", "大小")
+        }
+    }
+}
+
+enum ListDensity: String, CaseIterable, Identifiable {
+    case comfortable
+    case compact
+
+    var id: String { rawValue }
+
+    func title(zh: Bool) -> String {
+        switch self {
+        case .comfortable: return tr(zh, "Comfortable", "舒适")
+        case .compact: return tr(zh, "Compact", "紧凑")
+        }
+    }
+}
+
+enum ConnectionState: Equatable {
+    case disconnected
+    case connecting
+    case connected(transport: ActiveTransportKind, version: String)
+    case error(String)
+}
+
+struct SpeedSample: Identifiable, Sendable {
+    let id = UUID()
+    let timestamp: Date
+    let downloadBytesPerSec: Int64
+    let uploadBytesPerSec: Int64
+}
+
+struct ServerEditorContext: Identifiable {
+    let id = UUID()
+    let profile: ServerProfile
+    let secrets: ServerSecrets
+    let isNew: Bool
+}
+
+@MainActor
+@Observable
+final class AppStore {
+    // MARK: - Persisted Preferences
+    var language: AppLanguage {
+        didSet { UserDefaults.standard.set(language.rawValue, forKey: "aria2flow.language") }
+    }
+    var density: ListDensity {
+        didSet { UserDefaults.standard.set(density.rawValue, forKey: "aria2flow.density") }
+    }
+    var enableNotifications: Bool {
+        didSet { UserDefaults.standard.set(enableNotifications, forKey: "aria2flow.notifications") }
+    }
+    var autoStartLocalDaemon: Bool {
+        didSet { UserDefaults.standard.set(autoStartLocalDaemon, forKey: "aria2flow.autoStartLocal") }
+    }
+    var customAria2cPath: String {
+        didSet { UserDefaults.standard.set(customAria2cPath, forKey: "aria2flow.customAria2cPath") }
+    }
+
+    var isZH: Bool { language.isChinese }
+
+    // MARK: - Servers & Connection
+    var profiles: [ServerProfile] = []
+    var selectedServerID: UUID
+    var connectionState: ConnectionState = .disconnected
+    var localDaemonStatus: LocalDaemonStatus?
+
+    // MARK: - Live Download State
+    var tasks: [DownloadTask] = []
+    var globalStat: GlobalStat = GlobalStat()
+    var globalSpeedHistory: [SpeedSample] = []
+    var taskSpeedHistory: [String: [SpeedSample]] = [:]
+
+    // MARK: - UI Navigation & Selection
+    var selectedFilter: DownloadFilter = .all
+    var searchQuery: String = ""
+    var sortOrder: DownloadSortOrder = .defaultOrder
+    var selectedTaskIDs: Set<String> = []
+    var showInspector: Bool = true
+    var showAddDownloadSheet: Bool = false
+    var pendingDroppedURIs: [String] = []
+    var pendingDroppedFiles: [URL] = []
+    var serverEditorContext: ServerEditorContext?
+    var bannerMessage: String?
+    var bannerIsError: Bool = false
+
+    // MARK: - Inspector Live Details
+    var inspectedTaskGID: String?
+    var inspectedFiles: [DownloadFile] = []
+    var inspectedPeers: [PeerInfo] = []
+    var inspectedOptions: [String: String] = [:]
+    var isLoadingInspector: Bool = false
+
+    // MARK: - Global Options
+    var globalOptions: [String: String] = [:]
+    var isLoadingGlobalOptions: Bool = false
+
+    // MARK: - Services
+    let repository: ProfileRepository
+    let localDaemon: LocalAria2Manager
+    let updater: UpdaterService
+
+    private var client: Aria2Client?
+    private var pollTask: Task<Void, Never>?
+    private var knownActiveGIDs: Set<String> = []
+    private var bannerDismissTask: Task<Void, Never>?
+
+    init(
+        repository: ProfileRepository = .defaultRepository(),
+        localDaemon: LocalAria2Manager = LocalAria2Manager(),
+        updater: UpdaterService = UpdaterService()
+    ) {
+        self.repository = repository
+        self.localDaemon = localDaemon
+        self.updater = updater
+
+        let savedLang = UserDefaults.standard.string(forKey: "aria2flow.language") ?? "system"
+        self.language = AppLanguage(rawValue: savedLang) ?? .system
+
+        let savedDensity = UserDefaults.standard.string(forKey: "aria2flow.density") ?? "comfortable"
+        self.density = ListDensity(rawValue: savedDensity) ?? .comfortable
+
+        if UserDefaults.standard.object(forKey: "aria2flow.notifications") == nil {
+            self.enableNotifications = true
+        } else {
+            self.enableNotifications = UserDefaults.standard.bool(forKey: "aria2flow.notifications")
+        }
+
+        self.autoStartLocalDaemon = UserDefaults.standard.bool(forKey: "aria2flow.autoStartLocal")
+        self.customAria2cPath = UserDefaults.standard.string(forKey: "aria2flow.customAria2cPath") ?? ""
+
+        let loaded = repository.loadProfiles()
+        self.profiles = loaded
+        if let savedServerRaw = UserDefaults.standard.string(forKey: "aria2flow.selectedServerID"),
+           let savedUUID = UUID(uuidString: savedServerRaw),
+           loaded.contains(where: { $0.id == savedUUID }) {
+            self.selectedServerID = savedUUID
+        } else {
+            self.selectedServerID = loaded[0].id
+        }
+    }
+
+    var selectedProfile: ServerProfile {
+        profiles.first(where: { $0.id == selectedServerID }) ?? profiles[0]
+    }
+
+    var selectedTasks: [DownloadTask] {
+        tasks.filter { selectedTaskIDs.contains($0.gid) }
+    }
+
+    var primarySelectedTask: DownloadTask? {
+        if selectedTaskIDs.count == 1, let gid = selectedTaskIDs.first {
+            return tasks.first(where: { $0.gid == gid })
+        }
+        return nil
+    }
+
+    var filteredTasks: [DownloadTask] {
+        let byFilter = tasks.filter { task in
+            switch selectedFilter {
+            case .all: return true
+            case .downloading: return task.status == .active
+            case .waiting: return task.status == .waiting || task.status == .paused
+            case .completed: return task.status == .complete
+            case .failed: return task.status == .error || task.status == .removed
+            }
+        }
+
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let bySearch = query.isEmpty ? byFilter : byFilter.filter { task in
+            task.displayName.lowercased().contains(query)
+                || task.gid.lowercased().contains(query)
+                || (task.primaryURI?.lowercased().contains(query) ?? false)
+                || (task.errorMessage?.lowercased().contains(query) ?? false)
+        }
+
+        switch sortOrder {
+        case .defaultOrder:
+            return bySearch
+        case .name:
+            return bySearch.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+        case .progress:
+            return bySearch.sorted { $0.progress > $1.progress }
+        case .speed:
+            return bySearch.sorted { $0.downloadSpeed > $1.downloadSpeed }
+        case .size:
+            return bySearch.sorted { $0.totalLength > $1.totalLength }
+        }
+    }
+
+    func count(for filter: DownloadFilter) -> Int {
+        switch filter {
+        case .all: return tasks.count
+        case .downloading: return tasks.filter { $0.status == .active }.count
+        case .waiting: return tasks.filter { $0.status == .waiting || $0.status == .paused }.count
+        case .completed: return tasks.filter { $0.status == .complete }.count
+        case .failed: return tasks.filter { $0.status == .error || $0.status == .removed }.count
+        }
+    }
+
+    // MARK: - Lifecycle
+
+    func bootstrap() {
+        NotificationService.shared.requestAuthorizationIfNeeded()
+        Task {
+            await refreshLocalDaemonStatus()
+            if autoStartLocalDaemon && selectedProfile.isLocalManaged {
+                await startLocalDaemon(silentIfMissing: true)
+            }
+            await connect(to: selectedServerID)
+        }
+    }
+
+    func shutdownOnQuit() {
+        pollTask?.cancel()
+        Task {
+            await client?.close()
+        }
+    }
+
+    func selectServer(_ id: UUID) {
+        guard profiles.contains(where: { $0.id == id }) else { return }
+        selectedServerID = id
+        UserDefaults.standard.set(id.uuidString, forKey: "aria2flow.selectedServerID")
+        selectedTaskIDs.removeAll()
+        tasks.removeAll()
+        globalStat = GlobalStat()
+        globalSpeedHistory.removeAll()
+        taskSpeedHistory.removeAll()
+        knownActiveGIDs.removeAll()
+        Task {
+            await connect(to: id)
+        }
+    }
+
+    func connect(to serverID: UUID) async {
+        pollTask?.cancel()
+        pollTask = nil
+        await client?.close()
+        client = nil
+
+        guard let profile = profiles.first(where: { $0.id == serverID }) else { return }
+        connectionState = .connecting
+
+        let resolved = repository.resolve(profile)
+        do {
+            let newClient = try Aria2Client(config: resolved) { [weak self] method, _ in
+                if method.hasPrefix("aria2.on") {
+                    Task { @MainActor [weak self] in
+                        await self?.refreshNow()
+                    }
+                }
+            }
+            self.client = newClient
+            let diag = try await newClient.testConnection()
+            self.connectionState = .connected(transport: diag.transport, version: diag.version)
+            await refreshNow()
+            startPolling(intervalSeconds: profile.refreshIntervalSeconds)
+        } catch {
+            self.connectionState = .error(error.localizedDescription)
+            startPolling(intervalSeconds: max(3.0, profile.refreshIntervalSeconds))
+        }
+    }
+
+    private func startPolling(intervalSeconds: Double) {
+        pollTask?.cancel()
+        let intervalNanos = UInt64(max(0.5, intervalSeconds) * 1_000_000_000)
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: intervalNanos)
+                guard !Task.isCancelled else { return }
+                await self?.refreshNow()
+            }
+        }
+    }
+
+    func refreshNow() async {
+        guard let client else { return }
+        do {
+            let snapshot = try await client.fetchSnapshot()
+            applySnapshot(snapshot)
+            if case .error = connectionState {
+                if let ver = try? await client.getVersion() {
+                    connectionState = .connected(transport: snapshot.transport, version: ver.version)
+                } else {
+                    connectionState = .connected(transport: snapshot.transport, version: "")
+                }
+            } else if case .connecting = connectionState {
+                connectionState = .connected(transport: snapshot.transport, version: "")
+            }
+
+            if showInspector, let selected = primarySelectedTask {
+                await refreshInspectorIfNeeded(for: selected, force: false)
+            }
+        } catch {
+            connectionState = .error(error.localizedDescription)
+        }
+    }
+
+    private func applySnapshot(_ snapshot: Aria2Snapshot) {
+        // Detect newly completed downloads for native macOS notifications
+        if enableNotifications {
+            for task in snapshot.tasks where task.status == .complete && knownActiveGIDs.contains(task.gid) {
+                NotificationService.shared.notifyDownloadCompleted(
+                    name: task.displayName,
+                    sizeText: ByteFormatting.bytes(task.totalLength),
+                    zh: isZH
+                )
+            }
+        }
+        knownActiveGIDs = Set(snapshot.tasks.filter { $0.status == .active }.map(\.gid))
+
+        self.tasks = snapshot.tasks
+        self.globalStat = snapshot.globalStat
+
+        // Append speed sample (keep last 60 points)
+        let now = snapshot.fetchedAt
+        globalSpeedHistory.append(SpeedSample(
+            timestamp: now,
+            downloadBytesPerSec: snapshot.globalStat.downloadSpeed,
+            uploadBytesPerSec: snapshot.globalStat.uploadSpeed
+        ))
+        if globalSpeedHistory.count > 60 {
+            globalSpeedHistory.removeFirst(globalSpeedHistory.count - 60)
+        }
+
+        let activeGIDs = Set(snapshot.tasks.map(\.gid))
+        for task in snapshot.tasks where task.status == .active || task.downloadSpeed > 0 || task.uploadSpeed > 0 {
+            var list = taskSpeedHistory[task.gid] ?? []
+            list.append(SpeedSample(
+                timestamp: now,
+                downloadBytesPerSec: task.downloadSpeed,
+                uploadBytesPerSec: task.uploadSpeed
+            ))
+            if list.count > 60 {
+                list.removeFirst(list.count - 60)
+            }
+            taskSpeedHistory[task.gid] = list
+        }
+        taskSpeedHistory = taskSpeedHistory.filter { activeGIDs.contains($0.key) }
+    }
+
+    // MARK: - Server CRUD & Diagnostics
+
+    func openNewServerEditor() {
+        serverEditorContext = ServerEditorContext(
+            profile: ServerProfile.templateRemoteHTTPS(),
+            secrets: ServerSecrets(),
+            isNew: true
+        )
+    }
+
+    func openEditServerEditor(_ profile: ServerProfile) {
+        let resolved = repository.resolve(profile)
+        serverEditorContext = ServerEditorContext(
+            profile: resolved.profile,
+            secrets: resolved.secrets,
+            isNew: false
+        )
+    }
+
+    func saveServer(_ profile: ServerProfile, secrets: ServerSecrets) {
+        do {
+            profiles = try repository.save(profile, secrets: secrets, in: profiles)
+            selectedServerID = profile.id
+            UserDefaults.standard.set(profile.id.uuidString, forKey: "aria2flow.selectedServerID")
+            serverEditorContext = nil
+            showBanner(tr(isZH, "Saved server '\(profile.name)'", "已保存服务器「\(profile.name)」"))
+            Task { await connect(to: profile.id) }
+        } catch {
+            showBanner(error.localizedDescription, isError: true)
+        }
+    }
+
+    func deleteServer(_ profile: ServerProfile) {
+        do {
+            profiles = try repository.delete(id: profile.id, from: profiles)
+            if selectedServerID == profile.id {
+                selectServer(profiles[0].id)
+            }
+            showBanner(tr(isZH, "Removed server '\(profile.name)'", "已删除服务器「\(profile.name)」"))
+        } catch {
+            showBanner(error.localizedDescription, isError: true)
+        }
+    }
+
+    func testServerConnection(profile: ServerProfile, secrets: ServerSecrets) async throws -> ConnectionDiagnostics {
+        let testClient = try Aria2Client(config: ResolvedServerConfig(profile: profile, secrets: secrets))
+        defer {
+            Task { await testClient.close() }
+        }
+        return try await testClient.testConnection()
+    }
+
+    // MARK: - Download Actions
+
+    func addDownloads(uris: [String], torrentFiles: [URL], options: [String: String]) async -> Bool {
+        guard let client else {
+            showBanner(tr(isZH, "Not connected to aria2 server.", "未连接到 aria2 服务器。"), isError: true)
+            return false
+        }
+
+        var addedCount = 0
+        do {
+            for raw in uris {
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+                _ = try await client.addURI([trimmed], options: options)
+                addedCount += 1
+            }
+
+            for fileURL in torrentFiles {
+                let data = try Data(contentsOf: fileURL)
+                let ext = fileURL.pathExtension.lowercased()
+                if ext == "metalink" || ext == "meta4" {
+                    let gids = try await client.addMetalink(data, options: options)
+                    addedCount += max(1, gids.count)
+                } else {
+                    _ = try await client.addTorrent(data, options: options)
+                    addedCount += 1
+                }
+            }
+
+            if addedCount > 0 {
+                showBanner(tr(isZH, "Added \(addedCount) download(s)", "已添加 \(addedCount) 个下载任务"))
+                await refreshNow()
+                return true
+            }
+            return false
+        } catch {
+            showBanner(error.localizedDescription, isError: true)
+            return false
+        }
+    }
+
+    func quickAddURL(_ raw: String) async {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        _ = await addDownloads(uris: [trimmed], torrentFiles: [], options: [:])
+    }
+
+    func pauseTasks(_ target: [DownloadTask], force: Bool = false) async {
+        guard let client else { return }
+        let gids = target.filter { $0.status == .active || $0.status == .waiting }.map(\.gid)
+        guard !gids.isEmpty else { return }
+        do {
+            try await client.pause(gids: gids, force: force)
+            await refreshNow()
+        } catch {
+            showBanner(error.localizedDescription, isError: true)
+        }
+    }
+
+    func resumeTasks(_ target: [DownloadTask]) async {
+        guard let client else { return }
+        let gids = target.filter { $0.status == .paused }.map(\.gid)
+        guard !gids.isEmpty else { return }
+        do {
+            try await client.unpause(gids: gids)
+            await refreshNow()
+        } catch {
+            showBanner(error.localizedDescription, isError: true)
+        }
+    }
+
+    func togglePauseSelected() async {
+        let sel = selectedTasks
+        guard !sel.isEmpty else { return }
+        if sel.contains(where: { $0.status == .active || $0.status == .waiting }) {
+            await pauseTasks(sel)
+        } else {
+            await resumeTasks(sel)
+        }
+    }
+
+    func removeTasks(_ target: [DownloadTask], force: Bool = false) async {
+        guard let client, !target.isEmpty else { return }
+        do {
+            try await client.remove(tasks: target, force: force)
+            for t in target {
+                selectedTaskIDs.remove(t.gid)
+            }
+            await refreshNow()
+        } catch {
+            showBanner(error.localizedDescription, isError: true)
+        }
+    }
+
+    func retryTask(_ task: DownloadTask) async {
+        guard let client else { return }
+        do {
+            _ = try await client.retry(task: task, removeOriginal: true)
+            showBanner(tr(isZH, "Retrying '\(task.displayName)'", "正在重试「\(task.displayName)」"))
+            await refreshNow()
+        } catch {
+            showBanner(error.localizedDescription, isError: true)
+        }
+    }
+
+    func pauseAll() async {
+        guard let client else { return }
+        do {
+            try await client.pauseAll()
+            showBanner(tr(isZH, "Paused all downloads", "已暂停全部下载"))
+            await refreshNow()
+        } catch {
+            showBanner(error.localizedDescription, isError: true)
+        }
+    }
+
+    func resumeAll() async {
+        guard let client else { return }
+        do {
+            try await client.unpauseAll()
+            showBanner(tr(isZH, "Resumed all downloads", "已恢复全部下载"))
+            await refreshNow()
+        } catch {
+            showBanner(error.localizedDescription, isError: true)
+        }
+    }
+
+    func purgeStopped() async {
+        guard let client else { return }
+        do {
+            try await client.purgeDownloadResult()
+            showBanner(tr(isZH, "Cleared completed/stopped records", "已清理已完成与已停止记录"))
+            await refreshNow()
+        } catch {
+            showBanner(error.localizedDescription, isError: true)
+        }
+    }
+
+    // MARK: - Inspector & Options
+
+    func refreshInspectorIfNeeded(for task: DownloadTask, force: Bool) async {
+        guard let client else { return }
+        if !force && inspectedTaskGID == task.gid && !inspectedFiles.isEmpty {
+            // Still refresh live peers for active torrents
+            if task.isBitTorrent && task.status == .active {
+                if let peers = try? await client.getPeers(gid: task.gid) {
+                    inspectedPeers = peers
+                }
+            }
+            return
+        }
+
+        inspectedTaskGID = task.gid
+        isLoadingInspector = true
+        defer { isLoadingInspector = false }
+
+        async let filesReq = try? client.getFiles(gid: task.gid)
+        async let optsReq = try? client.getOption(gid: task.gid)
+        async let peersReq: [PeerInfo]? = task.isBitTorrent ? (try? await client.getPeers(gid: task.gid)) : []
+
+        inspectedFiles = await filesReq ?? task.files
+        inspectedOptions = await optsReq ?? [:]
+        inspectedPeers = await peersReq ?? []
+    }
+
+    func applyFileSelection(gid: String, selectedIndices: [Int]) async {
+        guard let client, !selectedIndices.isEmpty else { return }
+        let csv = selectedIndices.sorted().map(String.init).joined(separator: ",")
+        do {
+            try await client.changeOption(gid: gid, options: ["select-file": csv])
+            showBanner(tr(isZH, "Updated selected files", "已更新选中文件"))
+            if let task = tasks.first(where: { $0.gid == gid }) {
+                await refreshInspectorIfNeeded(for: task, force: true)
+            }
+        } catch {
+            showBanner(error.localizedDescription, isError: true)
+        }
+    }
+
+    func updateTaskOption(gid: String, key: String, value: String) async {
+        guard let client else { return }
+        do {
+            try await client.changeOption(gid: gid, options: [key: value])
+            inspectedOptions[key] = value
+            showBanner(tr(isZH, "Updated \(key)", "已更新 \(key)"))
+        } catch {
+            showBanner(error.localizedDescription, isError: true)
+        }
+    }
+
+    func loadGlobalOptions() async {
+        guard let client else { return }
+        isLoadingGlobalOptions = true
+        defer { isLoadingGlobalOptions = false }
+        do {
+            globalOptions = try await client.getGlobalOption()
+        } catch {
+            showBanner(error.localizedDescription, isError: true)
+        }
+    }
+
+    func saveGlobalOptions(_ changes: [String: String]) async {
+        guard let client, !changes.isEmpty else { return }
+        do {
+            try await client.changeGlobalOption(changes)
+            for (k, v) in changes {
+                globalOptions[k] = v
+            }
+            showBanner(tr(isZH, "Applied aria2 global options", "已应用 aria2 全局选项"))
+        } catch {
+            showBanner(error.localizedDescription, isError: true)
+        }
+    }
+
+    // MARK: - Finder & Clipboard & Drag-Drop
+
+    func localURL(for task: DownloadTask) -> URL? {
+        guard let remotePath = task.primaryPath else { return nil }
+        return ByteFormatting.mapToLocalURL(
+            remoteFilePath: remotePath,
+            remoteBaseDir: task.dir.isEmpty ? selectedProfile.defaultDownloadDir : task.dir,
+            localMountPath: selectedProfile.localMountPath,
+            isLoopback: selectedProfile.isLoopback
+        )
+    }
+
+    func revealInFinder(_ task: DownloadTask) {
+        guard let url = localURL(for: task) else {
+            showBanner(
+                tr(isZH, "Configure a Local Mount Path in Server Settings to reveal remote NAS files in Finder.", "在服务器设置中配置「本地挂载路径」后即可在访达中显示远程文件。"),
+                isError: true
+            )
+            return
+        }
+        if FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            let folder = url.deletingLastPathComponent()
+            if FileManager.default.fileExists(atPath: folder.path) {
+                NSWorkspace.shared.open(folder)
+            } else {
+                showBanner(tr(isZH, "File not found at \(url.path)", "未找到本地文件：\(url.path)"), isError: true)
+            }
+        }
+    }
+
+    func copyPrimaryURI(_ task: DownloadTask) {
+        let value = task.primaryURI ?? task.displayName
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        showBanner(tr(isZH, "Copied to clipboard", "已复制到剪贴板"))
+    }
+
+    func handleExternalURLs(_ urls: [URL]) {
+        var webLinks: [String] = []
+        var files: [URL] = []
+
+        for url in urls {
+            if url.isFileURL {
+                let ext = url.pathExtension.lowercased()
+                if ["torrent", "metalink", "meta4"].contains(ext) {
+                    files.append(url)
+                }
+            } else {
+                webLinks.append(url.absoluteString)
+            }
+        }
+
+        if !webLinks.isEmpty || !files.isEmpty {
+            pendingDroppedURIs = webLinks
+            pendingDroppedFiles = files
+            showAddDownloadSheet = true
+        }
+    }
+
+    // MARK: - Local aria2c Daemon
+
+    func refreshLocalDaemonStatus() async {
+        localDaemonStatus = await localDaemon.status(customPath: customAria2cPath)
+    }
+
+    func startLocalDaemon(silentIfMissing: Bool = false) async {
+        let localProfile = profiles.first(where: \.isLocalManaged) ?? ServerProfile.defaultLocal()
+        let secrets = repository.resolve(localProfile).secrets
+        let port = (try? RPCURLBuilder.build(from: localProfile.rpcURLString).httpURL.port) ?? 6800
+        do {
+            _ = try await localDaemon.start(
+                port: port,
+                rpcSecret: secrets.rpcSecret,
+                downloadDir: localProfile.defaultDownloadDir,
+                customBinaryPath: customAria2cPath
+            )
+            await refreshLocalDaemonStatus()
+            showBanner(tr(isZH, "Started local aria2c daemon", "已启动本地 aria2c 服务"))
+            if selectedProfile.isLocalManaged {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                await connect(to: selectedServerID)
+            }
+        } catch {
+            await refreshLocalDaemonStatus()
+            if !silentIfMissing {
+                showBanner(error.localizedDescription, isError: true)
+            }
+        }
+    }
+
+    func stopLocalDaemon() async {
+        await localDaemon.stop()
+        await refreshLocalDaemonStatus()
+        showBanner(tr(isZH, "Stopped local aria2c daemon", "已停止本地 aria2c 服务"))
+    }
+
+    // MARK: - Banners
+
+    func showBanner(_ message: String, isError: Bool = false) {
+        bannerMessage = message
+        bannerIsError = isError
+        bannerDismissTask?.cancel()
+        bannerDismissTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.bannerMessage = nil
+        }
+    }
+}

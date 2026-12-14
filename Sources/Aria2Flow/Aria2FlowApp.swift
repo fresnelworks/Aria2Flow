@@ -1,0 +1,92 @@
+import Aria2Core
+import SwiftUI
+
+@main
+struct Aria2FlowApp: App {
+    @State private var store = AppStore()
+
+    var body: some Scene {
+        WindowGroup("Aria2Flow", id: "main") {
+            ContentView(store: store)
+                .frame(minWidth: 820, minHeight: 520)
+                .onAppear {
+                    store.bootstrap()
+                }
+                .onOpenURL { url in
+                    store.handleExternalURLs([url])
+                }
+        }
+        .defaultSize(width: 1120, height: 700)
+        .commands {
+            CommandGroup(after: .appInfo) {
+                if store.updater.isAvailable {
+                    Button(tr(store.isZH, "Check for Updates…", "检查更新…")) {
+                        store.updater.checkForUpdates()
+                    }
+                    .disabled(!store.updater.canCheckForUpdates)
+                }
+            }
+
+            CommandGroup(replacing: .newItem) {
+                Button(tr(store.isZH, "Add Download…", "添加下载…")) {
+                    store.showAddDownloadSheet = true
+                }
+                .keyboardShortcut("n", modifiers: .command)
+
+                Button(tr(store.isZH, "Add Server…", "添加服务器…")) {
+                    store.openNewServerEditor()
+                }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+            }
+
+            CommandMenu(tr(store.isZH, "Downloads", "下载")) {
+                Button(tr(store.isZH, "Pause / Resume Selected", "暂停 / 继续选中项")) {
+                    Task { await store.togglePauseSelected() }
+                }
+                .keyboardShortcut("p", modifiers: .command)
+                .disabled(store.selectedTasks.isEmpty)
+
+                Button(tr(store.isZH, "Refresh Now", "立即刷新")) {
+                    Task { await store.refreshNow() }
+                }
+                .keyboardShortcut("r", modifiers: .command)
+
+                Divider()
+
+                Button(tr(store.isZH, "Pause All", "全部暂停")) {
+                    Task { await store.pauseAll() }
+                }
+                Button(tr(store.isZH, "Resume All", "全部继续")) {
+                    Task { await store.resumeAll() }
+                }
+                Button(tr(store.isZH, "Clear Completed / Stopped", "清理已完成与已停止")) {
+                    Task { await store.purgeStopped() }
+                }
+
+                Divider()
+
+                Button(tr(store.isZH, "Toggle Inspector", "切换检查器")) {
+                    store.showInspector.toggle()
+                }
+                .keyboardShortcut("i", modifiers: [.command, .option])
+            }
+        }
+
+        MenuBarExtra {
+            MenuBarView(store: store)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.down.circle.fill")
+                if store.globalStat.downloadSpeed > 0 {
+                    Text(ByteFormatting.compactSpeed(store.globalStat.downloadSpeed))
+                        .monospacedDigit()
+                }
+            }
+        }
+        .menuBarExtraStyle(.window)
+
+        Settings {
+            SettingsView(store: store)
+        }
+    }
+}
