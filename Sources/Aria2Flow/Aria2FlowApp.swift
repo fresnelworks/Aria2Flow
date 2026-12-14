@@ -1,16 +1,40 @@
+import AppKit
 import Aria2Core
 import SwiftUI
 
+extension Notification.Name {
+    static let aria2FlowReopenMainWindow = Notification.Name("io.github.natelindev.Aria2Flow.reopenMainWindow")
+}
+
+@MainActor
+final class Aria2FlowAppDelegate: NSObject, NSApplicationDelegate {
+    var openMainWindowAction: (() -> Void)?
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            openMainWindowAction?()
+            NotificationCenter.default.post(name: .aria2FlowReopenMainWindow, object: nil)
+            sender.activate(ignoringOtherApps: true)
+        }
+        return true
+    }
+}
+
 @main
 struct Aria2FlowApp: App {
+    @NSApplicationDelegateAdaptor(Aria2FlowAppDelegate.self) private var appDelegate
     @State private var store = AppStore()
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
-        WindowGroup("Aria2Flow", id: "main") {
+        Window("Aria2Flow", id: "main") {
             ContentView(store: store)
                 .tint(FlowPalette.accent)
                 .background(WindowModeConfigurator(mode: store.viewMode))
                 .onAppear {
+                    appDelegate.openMainWindowAction = { [openWindow] in
+                        openWindow(id: "main")
+                    }
                     store.bootstrap()
                 }
                 .onOpenURL { url in
@@ -31,14 +55,26 @@ struct Aria2FlowApp: App {
 
             CommandGroup(replacing: .newItem) {
                 Button(tr(store.isZH, "Add Download…", "添加下载…")) {
+                    openWindow(id: "main")
+                    NSApp.activate(ignoringOtherApps: true)
                     store.showAddDownloadSheet = true
                 }
                 .keyboardShortcut("n", modifiers: .command)
 
                 Button(tr(store.isZH, "Add Server…", "添加服务器…")) {
+                    openWindow(id: "main")
+                    NSApp.activate(ignoringOtherApps: true)
                     store.openNewServerEditor()
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
+            }
+
+            CommandGroup(after: .windowArrangement) {
+                Button(tr(store.isZH, "Show Main Window", "显示主窗口")) {
+                    openWindow(id: "main")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                .keyboardShortcut("0", modifiers: .command)
             }
 
             CommandMenu(tr(store.isZH, "Downloads", "下载")) {
@@ -91,6 +127,11 @@ struct Aria2FlowApp: App {
         MenuBarExtra {
             MenuBarView(store: store)
                 .tint(FlowPalette.accent)
+                .onAppear {
+                    appDelegate.openMainWindowAction = { [openWindow] in
+                        openWindow(id: "main")
+                    }
+                }
         } label: {
             HStack(spacing: 4) {
                 Image(nsImage: MenuBarFlowIcon.templateImage)
