@@ -16,8 +16,8 @@ struct Aria2FlowApp: App {
                     store.handleExternalURLs([url])
                 }
         }
-        .windowToolbarStyle(.unified(showsTitle: false))
-        .defaultSize(width: 420, height: 320)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 390, height: 275)
         .commands {
             CommandGroup(after: .appInfo) {
                 if store.updater.isAvailable {

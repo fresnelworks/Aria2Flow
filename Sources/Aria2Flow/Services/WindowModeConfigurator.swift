@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Coordinates smooth native NSWindow resizing & titlebar polish when switching between Minimal and Full Review modes.
+/// Coordinates smooth native NSWindow sizing and chrome between Minimal (compact borderless-titlebar utility) and Full Review modes.
 struct WindowModeConfigurator: NSViewRepresentable {
     let mode: AppViewMode
 
@@ -30,12 +30,11 @@ struct WindowModeConfigurator: NSViewRepresentable {
     @MainActor
     final class Coordinator {
         private var lastMode: AppViewMode?
-        private var savedMinimalSize = NSSize(width: 420, height: 320)
+        private var savedMinimalSize = NSSize(width: 390, height: 275)
         private var savedFullSize = NSSize(width: 1040, height: 640)
 
         func apply(mode: AppViewMode, to window: NSWindow, animate: Bool) {
             if let prev = lastMode, prev != mode {
-                // Save current size for the mode we're leaving
                 if prev == .minimal {
                     savedMinimalSize = window.frame.size
                 } else {
@@ -46,23 +45,32 @@ struct WindowModeConfigurator: NSViewRepresentable {
             let isModeChange = (lastMode != mode)
             lastMode = mode
 
-            window.isMovableByWindowBackground = (mode == .minimal)
-            window.minSize = mode == .minimal
-                ? NSSize(width: 360, height: 240)
-                : NSSize(width: 840, height: 520)
+            if mode == .minimal {
+                window.titleVisibility = .hidden
+                window.titlebarAppearsTransparent = true
+                window.styleMask.insert(.fullSizeContentView)
+                window.toolbar?.isVisible = false
+                window.isMovableByWindowBackground = true
+                window.minSize = NSSize(width: 340, height: 220)
+            } else {
+                window.titleVisibility = .visible
+                window.titlebarAppearsTransparent = false
+                window.toolbar?.isVisible = true
+                window.toolbarStyle = .unified
+                window.isMovableByWindowBackground = false
+                window.minSize = NSSize(width: 840, height: 520)
+            }
 
             guard isModeChange else { return }
 
             let targetSize = mode == .minimal ? savedMinimalSize : savedFullSize
             let current = window.frame
 
-            // Anchor top-left corner so expanding/collapsing feels grounded
             var newOrigin = NSPoint(
                 x: current.origin.x,
                 y: current.maxY - targetSize.height
             )
 
-            // Keep inside visible screen bounds
             if let screen = window.screen ?? NSScreen.main {
                 let visible = screen.visibleFrame
                 if newOrigin.x + targetSize.width > visible.maxX {

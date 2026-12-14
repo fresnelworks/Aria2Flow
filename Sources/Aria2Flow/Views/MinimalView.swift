@@ -15,11 +15,14 @@ struct MinimalView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            VStack(spacing: 12) {
-                // Compact Create Download bar
+            VStack(spacing: 10) {
+                // Integrated 32pt titlebar row aligned right beside macOS traffic lights
+                integratedHeader
+
+                // Compact URL / magnet input bar
                 createBar
 
-                // Active transfers or Downie-style compact drop zone
+                // Active transfers or sleek Downie-style drop zone
                 if activeDownloads.isEmpty {
                     dropZoneCard
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -42,12 +45,13 @@ struct MinimalView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
 
-                // Compact single-line footer (connection status / live speed / quick fix if disconnected)
+                // Crisp single-line status footer
                 compactFooter
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 10)
-            .padding(.bottom, 12)
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 10)
+            .ignoresSafeArea(.container, edges: .top)
 
             if let banner = store.bannerMessage {
                 FloatingToastView(
@@ -59,7 +63,7 @@ struct MinimalView: View {
                         }
                     }
                 )
-                .padding(.bottom, 36)
+                .padding(.bottom, 32)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -84,10 +88,70 @@ struct MinimalView: View {
         }
     }
 
+    // MARK: - Integrated Slim Header (Traffic Lights | Server Pill ... Full Mode Toggle)
+
+    private var integratedHeader: some View {
+        HStack(spacing: 6) {
+            // Clearance for macOS traffic lights
+            Spacer()
+                .frame(width: 64)
+
+            Menu {
+                ForEach(store.profiles) { profile in
+                    Button {
+                        store.selectServer(profile.id)
+                    } label: {
+                        HStack {
+                            Text(profile.name)
+                            if profile.id == store.selectedServerID {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+                Divider()
+                Button(tr(store.isZH, "Edit Current Server…", "编辑当前服务器…")) {
+                    store.openEditServerEditor(store.selectedProfile)
+                }
+                Button(tr(store.isZH, "Add Server…", "添加服务器…")) {
+                    store.openNewServerEditor()
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(store.selectedProfile.name)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .background(FlowPalette.subtleFill, in: Capsule())
+                .overlay(Capsule().strokeBorder(FlowPalette.hairline, lineWidth: 0.6))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+
+            Spacer(minLength: 8)
+
+            QuietIconButton(
+                systemImage: "rectangle.split.3x1",
+                helpText: tr(store.isZH, "Full Review Mode (⌘\\)", "切换完整视图 (⌘\\)")
+            ) {
+                withAnimation(FlowMotion.smooth) {
+                    store.viewMode = .full
+                }
+            }
+        }
+        .frame(height: 24)
+    }
+
     // MARK: - Compact Create Bar
 
     private var createBar: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             TextField(
                 tr(store.isZH, "Paste URL or magnet…", "粘贴链接或磁力链…"),
                 text: $urlInput
@@ -109,13 +173,13 @@ struct MinimalView: View {
                         ProgressView().controlSize(.mini)
                     } else {
                         Image(systemName: "arrow.down")
-                            .font(.system(size: 11.5, weight: .bold))
+                            .font(.system(size: 11, weight: .bold))
                     }
                 }
                 .foregroundStyle(.white)
-                .frame(width: 26, height: 24)
+                .frame(width: 24, height: 22)
                 .background(
-                    canSubmit ? FlowPalette.accent : Color.secondary.opacity(0.25),
+                    canSubmit ? FlowPalette.accent : Color.secondary.opacity(0.24),
                     in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                 )
             }
@@ -124,51 +188,52 @@ struct MinimalView: View {
             .help(tr(store.isZH, "Start Download", "开始下载"))
         }
         .padding(.leading, 10)
-        .padding(.trailing, 5)
-        .padding(.vertical, 5)
-        .background(FlowPalette.subtleFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .padding(.trailing, 4)
+        .padding(.vertical, 4)
+        .background(FlowPalette.subtleFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(FlowPalette.hairline, lineWidth: 0.8)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(FlowPalette.hairline, lineWidth: 0.75)
         )
     }
 
     // MARK: - Downie-Style Compact Drop Zone
 
     private var dropZoneCard: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 7) {
             Image(systemName: isDropTargeted ? "arrow.down.circle.fill" : "arrow.down.circle")
-                .font(.system(size: 26, weight: .light))
-                .foregroundStyle(isDropTargeted ? FlowPalette.accent : Color.secondary.opacity(0.5))
+                .font(.system(size: 24, weight: .light))
+                .foregroundStyle(isDropTargeted ? FlowPalette.accent : Color.secondary.opacity(0.45))
                 .scaleEffect(isDropTargeted ? 1.12 : 1.0)
                 .animation(FlowMotion.snappy, value: isDropTargeted)
 
-            VStack(spacing: 3) {
+            VStack(spacing: 2) {
                 Text(
                     isDropTargeted
                         ? tr(store.isZH, "Release to Download", "松开以开始下载")
                         : tr(store.isZH, "Drop links or .torrent here", "拖放链接或 .torrent 到此处")
                 )
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(isDropTargeted ? .primary : .secondary)
 
-                Text(tr(store.isZH, "or paste a URL above · ⌘N for options", "或在上方粘贴链接 · ⌘N 打开更多选项"))
-                    .font(.system(size: 11))
+                Text(tr(store.isZH, "or click to browse · ⌘N for options", "或点击选择文件 · ⌘N 更多选项"))
+                    .font(.system(size: 10.5))
                     .foregroundStyle(.tertiary)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
-            isDropTargeted ? FlowPalette.accent.opacity(0.08) : FlowPalette.subtleFill.opacity(0.6),
-            in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+            isDropTargeted ? FlowPalette.accent.opacity(0.08) : FlowPalette.subtleFill.opacity(0.55),
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(
-                    isDropTargeted ? FlowPalette.accent : Color.primary.opacity(0.11),
+                    isDropTargeted ? FlowPalette.accent : Color.primary.opacity(0.10),
                     style: StrokeStyle(lineWidth: isDropTargeted ? 1.5 : 1, dash: [5, 4])
                 )
         )
+        .contentShape(Rectangle())
         .onTapGesture {
             showFileImporter = true
         }
@@ -177,11 +242,11 @@ struct MinimalView: View {
     // MARK: - Single-Line Footer
 
     private var compactFooter: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             PulseDot(
                 color: footerDotColor,
                 isPulsing: store.globalStat.downloadSpeed > 0 && footerDotColor == FlowPalette.success,
-                size: 6
+                size: 5.5
             )
 
             if case .error = store.connectionState {
@@ -191,17 +256,23 @@ struct MinimalView: View {
 
                 Spacer()
 
-                Button(tr(store.isZH, "Add HTTPS Server", "添加 HTTPS 服务器")) {
+                Button {
                     store.openNewServerEditor()
+                } label: {
+                    Text(tr(store.isZH, "Add HTTPS Server", "添加 HTTPS 服务器"))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(FlowPalette.accent, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.mini)
+                .buttonStyle(ScalePressButtonStyle())
 
                 Button(tr(store.isZH, "Retry", "重试")) {
                     Task { await store.connect(to: store.selectedServerID) }
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .controlSize(.small)
             } else {
                 Text(connectedFooterText)
                     .font(.system(size: 11))
@@ -212,12 +283,12 @@ struct MinimalView: View {
 
                 if store.globalStat.downloadSpeed > 0 {
                     Text("↓ \(ByteFormatting.speed(store.globalStat.downloadSpeed))")
-                        .font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
+                        .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
                         .foregroundStyle(FlowPalette.accent)
                         .contentTransition(.numericText())
                 } else {
                     Text(tr(store.isZH, "Idle", "空闲"))
-                        .font(.system(size: 11))
+                        .font(.system(size: 10.5))
                         .foregroundStyle(.tertiary)
                 }
             }
@@ -237,9 +308,9 @@ struct MinimalView: View {
     private var connectedFooterText: String {
         switch store.connectionState {
         case .connected(let transport, _):
-            return "\(store.selectedProfile.name) · \(transport.rawValue)"
+            return "\(transport.rawValue) · \(tr(store.isZH, "Connected", "已连接"))"
         case .connecting:
-            return "\(store.selectedProfile.name) · \(tr(store.isZH, "Connecting…", "连接中…"))"
+            return tr(store.isZH, "Connecting…", "连接中…")
         default:
             return store.selectedProfile.name
         }
@@ -305,7 +376,6 @@ struct MinimalView: View {
     }
 }
 
-/// Transmission/Safari-inspired ultra-compact active transfer row.
 private struct CompactActiveRow: View {
     let task: DownloadTask
     let zh: Bool
@@ -320,9 +390,9 @@ private struct CompactActiveRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 7) {
+            HStack(spacing: 6) {
                 Text(task.displayName)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.middle)
 
@@ -342,7 +412,7 @@ private struct CompactActiveRow: View {
                     Text(task.status == .active
                          ? ByteFormatting.compactSpeed(task.downloadSpeed)
                          : (task.status == .paused ? tr(zh, "Paused", "已暂停") : tr(zh, "Waiting", "等待中")))
-                        .font(.system(size: 11.5, weight: .medium, design: .rounded).monospacedDigit())
+                        .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
                         .foregroundStyle(task.status == .active ? FlowPalette.accent : .secondary)
                         .contentTransition(.numericText())
                 }
@@ -374,11 +444,11 @@ private struct CompactActiveRow: View {
                 }
             }
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 8)
-        .background(isHovered ? FlowPalette.hoverFill : FlowPalette.subtleFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(isHovered ? FlowPalette.hoverFill : FlowPalette.subtleFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(isHovered ? Color.primary.opacity(0.12) : FlowPalette.hairline, lineWidth: 0.7)
         )
         .onHover { hovering in

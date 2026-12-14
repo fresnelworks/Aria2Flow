@@ -24,20 +24,10 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - Minimal Mode Shell (Default)
+    // MARK: - Minimal Mode Shell (Default — zero native toolbar chrome)
 
     private var minimalShell: some View {
         MinimalView(store: store)
-            .navigationTitle("Aria2Flow")
-            .toolbar {
-                ToolbarItem(placement: .navigation) {
-                    serverMenuPill
-                }
-
-                ToolbarItem(placement: .primaryAction) {
-                    modeToggleButton
-                }
-            }
     }
 
     // MARK: - Full Review Mode Shell
