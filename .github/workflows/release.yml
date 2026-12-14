@@ -35,17 +35,18 @@ jobs:
           ./scripts/build-app.sh
 
       - name: Generate Sparkle appcast (when private key is configured)
-        if: ${{ secrets.SPARKLE_PRIVATE_EDKEY != '' }}
         env:
           SPARKLE_PRIVATE_EDKEY: ${{ secrets.SPARKLE_PRIVATE_EDKEY }}
         run: |
-          SPARKLE_BIN="$(find .build/artifacts -type f -name generate_appcast | head -n 1)"
-          if [[ -n "$SPARKLE_BIN" ]]; then
-            mkdir -p dist/appcast
-            cp "dist/Aria2Flow-${{ steps.meta.outputs.version }}.zip" dist/appcast/
-            printf "%s" "$SPARKLE_PRIVATE_EDKEY" | "$SPARKLE_BIN" --ed-key-file - \
-              --download-url-prefix "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/" \
-              dist/appcast
+          if [[ -n "${SPARKLE_PRIVATE_EDKEY:-}" ]]; then
+            SPARKLE_BIN="$(find .build/artifacts -type f -name generate_appcast | head -n 1)"
+            if [[ -n "$SPARKLE_BIN" ]]; then
+              mkdir -p dist/appcast
+              cp "dist/Aria2Flow-${{ steps.meta.outputs.version }}.zip" dist/appcast/
+              printf "%s" "$SPARKLE_PRIVATE_EDKEY" | "$SPARKLE_BIN" --ed-key-file - \
+                --download-url-prefix "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/" \
+                dist/appcast
+            fi
           fi
 
       - name: Publish GitHub Release
