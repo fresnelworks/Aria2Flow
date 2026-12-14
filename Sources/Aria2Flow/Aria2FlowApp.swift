@@ -336,16 +336,17 @@ struct Aria2FlowApp: App {
         } label: {
             HStack(spacing: 4) {
                 Image(nsImage: MenuBarFlowIcon.templateImage)
-                let activeCount = store.globalStat.numActive
-                if store.globalStat.downloadSpeed > 0 {
+                let totalSpeed = store.aggregateDownloadSpeed
+                let totalActive = store.aggregateActiveCount
+                if totalSpeed > 0 {
                     Text(
-                        activeCount > 1
-                            ? "\(activeCount) · \(ByteFormatting.compactSpeed(store.globalStat.downloadSpeed))"
-                            : ByteFormatting.compactSpeed(store.globalStat.downloadSpeed)
+                        totalActive > 1
+                            ? "\(totalActive) · \(ByteFormatting.compactSpeed(totalSpeed))"
+                            : ByteFormatting.compactSpeed(totalSpeed)
                     )
                     .monospacedDigit()
-                } else if activeCount > 0 {
-                    Text("\(activeCount)")
+                } else if totalActive > 0 {
+                    Text("\(totalActive)")
                         .monospacedDigit()
                 }
             }

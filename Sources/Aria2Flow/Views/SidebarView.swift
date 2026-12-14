@@ -48,15 +48,13 @@ struct SidebarView: View {
                         let isSelected = profile.id == store.selectedServerID
                         SidebarServerRow(
                             name: profile.name,
-                            subtitle: serverSubtitle(profile: profile, isSelected: isSelected),
-                            dotColor: serverDotColor(isSelected: isSelected),
-                            isPulsing: isSelected && isActivelyTransferring,
+                            subtitle: serverSubtitle(profile: profile),
+                            dotColor: serverDotColor(for: profile.id),
+                            isPulsing: isActivelyTransferring(for: profile.id),
                             isSelected: isSelected,
                             configureHelp: tr(store.isZH, "Configure Server", "配置服务器"),
                             onSelect: {
-                                withAnimation(FlowMotion.snappy) {
-                                    store.selectServer(profile.id)
-                                }
+                                store.selectServer(profile.id)
                             },
                             onConfigure: {
                                 store.openEditServerEditor(profile)
@@ -101,43 +99,45 @@ struct SidebarView: View {
         }
     }
 
-    private var isActivelyTransferring: Bool {
-        if case .connected = store.connectionState {
-            return store.globalStat.downloadSpeed > 0 || store.globalStat.uploadSpeed > 0
+    private func isActivelyTransferring(for serverID: UUID) -> Bool {
+        if case .connected = store.connectionState(for: serverID) {
+            let stat = store.globalStat(for: serverID)
+            return stat.downloadSpeed > 0 || stat.uploadSpeed > 0
         }
         return false
     }
 
-    private func serverDotColor(isSelected: Bool) -> Color {
-        guard isSelected else { return .secondary.opacity(0.35) }
-        switch store.connectionState {
+    private func serverDotColor(for serverID: UUID) -> Color {
+        switch store.connectionState(for: serverID) {
         case .connected: return FlowPalette.success
         case .connecting: return FlowPalette.warning
         case .error: return FlowPalette.danger
-        case .disconnected: return .secondary.opacity(0.4)
+        case .disconnected: return .secondary.opacity(0.38)
         }
     }
 
-    private func serverSubtitle(profile: ServerProfile, isSelected: Bool) -> String {
-        if isSelected {
-            switch store.connectionState {
-            case .connected(let transport, _):
-                if store.globalStat.downloadSpeed > 0 {
-                    return "\(transport.rawValue) · \(ByteFormatting.compactSpeed(store.globalStat.downloadSpeed))"
-                }
-                return "\(transport.rawValue) · \(tr(store.isZH, "Connected", "已连接"))"
-            case .connecting:
-                return tr(store.isZH, "Connecting…", "连接中…")
-            case .error:
-                return tr(store.isZH, "Disconnected", "连接失败")
-            case .disconnected:
-                return tr(store.isZH, "Offline", "未连接")
+    private func serverSubtitle(profile: ServerProfile) -> String {
+        let state = store.connectionState(for: profile.id)
+        let stat = store.globalStat(for: profile.id)
+        switch state {
+        case .connected(let transport, _):
+            if stat.downloadSpeed > 0 {
+                return "\(transport.rawValue) · \(ByteFormatting.compactSpeed(stat.downloadSpeed))"
             }
+            if stat.numActive > 0 {
+                return "\(transport.rawValue) · \(stat.numActive) \(tr(store.isZH, "active", "进行中"))"
+            }
+            return "\(transport.rawValue) · \(tr(store.isZH, "Connected", "已连接"))"
+        case .connecting:
+            return tr(store.isZH, "Connecting…", "连接中…")
+        case .error:
+            return tr(store.isZH, "Disconnected", "连接失败")
+        case .disconnected:
+            if let endpoints = try? RPCURLBuilder.build(from: profile.rpcURLString) {
+                return endpoints.isSecure ? "HTTPS / WSS" : "HTTP / WS"
+            }
+            return tr(store.isZH, "Offline", "未连接")
         }
-        if let endpoints = try? RPCURLBuilder.build(from: profile.rpcURLString) {
-            return endpoints.isSecure ? "HTTPS / WSS" : "HTTP / WS"
-        }
-        return profile.rpcURLString
     }
 }
 

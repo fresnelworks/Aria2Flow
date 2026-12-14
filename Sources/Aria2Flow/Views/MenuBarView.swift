@@ -18,9 +18,41 @@ struct MenuBarView: View {
                 AppIconMarkView(size: 30)
 
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(store.selectedProfile.name)
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1)
+                    if store.profiles.count > 1 {
+                        Menu {
+                            ForEach(store.profiles) { profile in
+                                Button {
+                                    store.selectServer(profile.id)
+                                } label: {
+                                    let speed = store.globalStat(for: profile.id).downloadSpeed
+                                    let suffix = speed > 0 ? " (\(ByteFormatting.compactSpeed(speed)))" : ""
+                                    if profile.id == store.selectedServerID {
+                                        Label("\(profile.name)\(suffix)", systemImage: "checkmark")
+                                    } else {
+                                        Text("\(profile.name)\(suffix)")
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(store.selectedProfile.name)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .menuIndicator(.hidden)
+                        .tint(.secondary)
+                    } else {
+                        Text(store.selectedProfile.name)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                    }
                     HStack(spacing: 10) {
                         Text("↓ \(ByteFormatting.speed(store.globalStat.downloadSpeed))")
                             .foregroundStyle(store.globalStat.downloadSpeed > 0 ? FlowPalette.accent : .secondary)

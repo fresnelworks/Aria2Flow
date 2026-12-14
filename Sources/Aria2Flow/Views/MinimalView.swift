@@ -101,11 +101,12 @@ struct MinimalView: View {
                     Button {
                         store.selectServer(profile.id)
                     } label: {
-                        HStack {
-                            Text(profile.name)
-                            if profile.id == store.selectedServerID {
-                                Image(systemName: "checkmark")
-                            }
+                        let speed = store.globalStat(for: profile.id).downloadSpeed
+                        let suffix = speed > 0 ? " (\(ByteFormatting.compactSpeed(speed)))" : ""
+                        if profile.id == store.selectedServerID {
+                            Label("\(profile.name)\(suffix)", systemImage: "checkmark")
+                        } else {
+                            Text("\(profile.name)\(suffix)")
                         }
                     }
                 }

@@ -105,6 +105,18 @@ struct ServerEditorContext: Identifiable {
     let isNew: Bool
 }
 
+private struct ServerSessionState {
+    var connectionState: ConnectionState = .disconnected
+    var tasks: [DownloadTask] = []
+    var filterCounts: [DownloadFilter: Int] = [:]
+    var globalStat: GlobalStat = GlobalStat()
+    var globalSpeedHistory: [SpeedSample] = []
+    var taskSpeedHistory: [String: [SpeedSample]] = [:]
+    var hasCompletedInitialSnapshot: Bool = false
+    var knownTaskGIDs: Set<String> = []
+    var knownActiveGIDs: Set<String> = []
+}
+
 @MainActor
 @Observable
 final class AppStore {
@@ -161,6 +173,8 @@ final class AppStore {
     var profiles: [ServerProfile] = []
     var selectedServerID: UUID
     var connectionState: ConnectionState = .disconnected
+    var serverConnectionStates: [UUID: ConnectionState] = [:]
+    var serverStats: [UUID: GlobalStat] = [:]
     var localDaemonStatus: LocalDaemonStatus?
 
     // MARK: - Live Download State
@@ -212,17 +226,47 @@ final class AppStore {
     let updater: UpdaterService
     let timestampTracker: TaskTimestampTracker
 
-    private var client: Aria2Client?
-    private var connectTask: Task<Void, Never>?
-    private var connectionGeneration: Int = 0
-    private var pollTask: Task<Void, Never>?
-    private var isRefreshingSnapshot: Bool = false
+    private var clients: [UUID: Aria2Client] = [:]
+    private var sessions: [UUID: ServerSessionState] = [:]
+    private var connectTasks: [UUID: Task<Void, Never>] = [:]
+    private var serverGenerations: [UUID: Int] = [:]
+    private var pollTasks: [UUID: Task<Void, Never>] = [:]
+    private var refreshingServerIDs: Set<UUID> = []
     private var lastDockBadgeLabel: String?
     private var hasBootstrapped: Bool = false
-    private var hasCompletedInitialSnapshot: Bool = false
-    private var knownTaskGIDs: Set<String> = []
-    private var knownActiveGIDs: Set<String> = []
     private var bannerDismissTask: Task<Void, Never>?
+
+    private var client: Aria2Client? {
+        clients[selectedServerID]
+    }
+
+    var aggregateDownloadSpeed: Int64 {
+        var total: Int64 = 0
+        for (id, stat) in serverStats {
+            if case .connected = serverConnectionStates[id] {
+                total += stat.downloadSpeed
+            }
+        }
+        return total
+    }
+
+    var aggregateActiveCount: Int {
+        var total = 0
+        for (id, stat) in serverStats {
+            if case .connected = serverConnectionStates[id] {
+                total += stat.numActive
+            }
+        }
+        return total
+    }
+
+    func connectionState(for serverID: UUID) -> ConnectionState {
+        serverConnectionStates[serverID] ?? .disconnected
+    }
+
+    func globalStat(for serverID: UUID) -> GlobalStat {
+        serverStats[serverID] ?? GlobalStat()
+    }
 
     init(
         repository: ProfileRepository = .defaultRepository(),
@@ -380,12 +424,12 @@ final class AppStore {
         filterCounts[filter] ?? 0
     }
 
-    private func recomputeFilterCounts() {
+    private static func computeFilterCounts(for taskList: [DownloadTask]) -> [DownloadFilter: Int] {
         var downloading = 0
         var waiting = 0
         var completed = 0
         var failed = 0
-        for task in tasks {
+        for task in taskList {
             switch task.status {
             case .active: downloading += 1
             case .waiting, .paused: waiting += 1
@@ -393,8 +437,8 @@ final class AppStore {
             case .error, .removed: failed += 1
             }
         }
-        filterCounts = [
-            .all: tasks.count,
+        return [
+            .all: taskList.count,
             .downloading: downloading,
             .waiting: waiting,
             .completed: completed,
@@ -410,55 +454,121 @@ final class AppStore {
         NotificationService.shared.requestAuthorizationIfNeeded()
         Task {
             await refreshLocalDaemonStatus()
-            if autoStartLocalDaemon && selectedProfile.isLocalManaged {
+            if autoStartLocalDaemon && profiles.contains(where: \.isLocalManaged) {
                 await startLocalDaemon(silentIfMissing: true)
             }
-            await connect(to: selectedServerID)
+            // Connect to all configured servers concurrently for seamless 0ms switching
+            for profile in profiles {
+                connectInBackground(to: profile.id)
+            }
         }
     }
 
     func shutdownOnQuit() {
-        pollTask?.cancel()
+        for task in pollTasks.values { task.cancel() }
+        pollTasks.removeAll()
+        for task in connectTasks.values { task.cancel() }
+        connectTasks.removeAll()
+        let activeClients = Array(clients.values)
+        clients.removeAll()
         Task {
-            await client?.close()
+            for c in activeClients {
+                await c.close()
+            }
         }
     }
 
+    /// Seamless 0ms switch: projects the target server's live cached session immediately
+    /// without tearing down any other server's connection.
     func selectServer(_ id: UUID) {
         guard profiles.contains(where: { $0.id == id }) else { return }
+        if id == selectedServerID {
+            if clients[id] == nil {
+                connectInBackground(to: id)
+            } else {
+                Task { await refreshServer(id) }
+            }
+            return
+        }
+
         selectedServerID = id
         UserDefaults.standard.set(id.uuidString, forKey: "aria2flow.selectedServerID")
         selectedTaskIDs.removeAll()
-        tasks.removeAll()
-        filteredTasks.removeAll()
-        filterCounts.removeAll()
-        globalStat = GlobalStat()
-        globalSpeedHistory.removeAll()
-        taskSpeedHistory.removeAll()
-        hasCompletedInitialSnapshot = false
-        knownTaskGIDs.removeAll()
-        knownActiveGIDs.removeAll()
-        connectTask?.cancel()
-        connectTask = Task {
-            await connect(to: id)
+        inspectedTaskGID = nil
+        inspectedFiles.removeAll()
+        inspectedPeers.removeAll()
+        inspectedOptions.removeAll()
+        globalOptions.removeAll()
+
+        projectSessionToSelectedView(id)
+
+        if clients[id] == nil {
+            connectInBackground(to: id)
+        } else {
+            // Kick off an immediate refresh & switch this server to foreground polling cadence
+            Task { await refreshServer(id) }
         }
     }
 
-    func connect(to serverID: UUID) async {
-        connectionGeneration += 1
-        let gen = connectionGeneration
+    private func projectSessionToSelectedView(_ id: UUID) {
+        let state = sessions[id] ?? ServerSessionState()
+        if connectionState != state.connectionState {
+            connectionState = state.connectionState
+        }
+        if tasks != state.tasks {
+            tasks = state.tasks
+            filterCounts = state.filterCounts
+            recomputeDisplayedTasks()
+        } else if filterCounts != state.filterCounts {
+            filterCounts = state.filterCounts
+        }
+        if globalStat != state.globalStat {
+            globalStat = state.globalStat
+        }
+        globalSpeedHistory = state.globalSpeedHistory
+        taskSpeedHistory = state.taskSpeedHistory
+    }
 
-        pollTask?.cancel()
-        pollTask = nil
-        let previousClient = client
-        client = nil
-        if let previousClient {
+    private func connectInBackground(to serverID: UUID) {
+        connectTasks[serverID]?.cancel()
+        connectTasks[serverID] = Task { [weak self] in
+            await self?.connect(to: serverID)
+        }
+    }
+
+    private func disconnectServer(_ serverID: UUID) {
+        serverGenerations[serverID] = (serverGenerations[serverID] ?? 0) + 1
+        connectTasks.removeValue(forKey: serverID)?.cancel()
+        pollTasks.removeValue(forKey: serverID)?.cancel()
+        refreshingServerIDs.remove(serverID)
+        sessions.removeValue(forKey: serverID)
+        serverConnectionStates.removeValue(forKey: serverID)
+        serverStats.removeValue(forKey: serverID)
+        if let oldClient = clients.removeValue(forKey: serverID) {
+            Task { await oldClient.close() }
+        }
+        updateDockBadge()
+    }
+
+    func connect(to serverID: UUID) async {
+        let gen = (serverGenerations[serverID] ?? 0) + 1
+        serverGenerations[serverID] = gen
+
+        pollTasks.removeValue(forKey: serverID)?.cancel()
+        if let previousClient = clients.removeValue(forKey: serverID) {
             await previousClient.close()
         }
 
-        guard gen == connectionGeneration, !Task.isCancelled else { return }
+        guard serverGenerations[serverID] == gen, !Task.isCancelled else { return }
         guard let profile = profiles.first(where: { $0.id == serverID }) else { return }
-        connectionState = .connecting
+
+        var session = sessions[serverID] ?? ServerSessionState()
+        session.connectionState = .connecting
+        sessions[serverID] = session
+        serverConnectionStates[serverID] = .connecting
+        if serverID == selectedServerID {
+            connectionState = .connecting
+        }
 
         let resolved = repository.resolve(profile)
         var createdClient: Aria2Client?
@@ -466,114 +576,145 @@ final class AppStore {
             let newClient = try Aria2Client(config: resolved) { [weak self] method, _ in
                 if method.hasPrefix("aria2.on") {
                     Task { @MainActor [weak self] in
-                        await self?.refreshNow()
+                        await self?.refreshServer(serverID)
                     }
                 }
             }
             createdClient = newClient
-            self.client = newClient
+            clients[serverID] = newClient
             let diag = try await newClient.testConnection()
-            guard gen == connectionGeneration, !Task.isCancelled else {
+            guard serverGenerations[serverID] == gen, !Task.isCancelled else {
                 await newClient.close()
                 return
             }
-            self.connectionState = .connected(transport: diag.transport, version: diag.version)
-            await refreshNow()
-            guard gen == connectionGeneration, !Task.isCancelled else { return }
-            startPolling(intervalSeconds: profile.refreshIntervalSeconds)
+            let connectedState: ConnectionState = .connected(transport: diag.transport, version: diag.version)
+            setConnectionState(connectedState, for: serverID)
+            await refreshServer(serverID)
+            guard serverGenerations[serverID] == gen, !Task.isCancelled else { return }
+            startPolling(for: serverID, intervalSeconds: profile.refreshIntervalSeconds)
         } catch is CancellationError {
-            if let createdClient, gen != connectionGeneration {
+            if let createdClient, serverGenerations[serverID] != gen {
                 await createdClient.close()
             }
         } catch {
-            guard gen == connectionGeneration, !Task.isCancelled else {
+            guard serverGenerations[serverID] == gen, !Task.isCancelled else {
                 if let createdClient {
                     await createdClient.close()
                 }
                 return
             }
-            self.connectionState = .error(localizedErrorText(error, zh: isZH))
-            startPolling(intervalSeconds: max(3.0, profile.refreshIntervalSeconds))
+            setConnectionState(.error(localizedErrorText(error, zh: isZH)), for: serverID)
+            startPolling(for: serverID, intervalSeconds: max(3.0, profile.refreshIntervalSeconds))
         }
     }
 
-    private func startPolling(intervalSeconds: Double) {
-        pollTask?.cancel()
+    private func setConnectionState(_ newState: ConnectionState, for serverID: UUID) {
+        var session = sessions[serverID] ?? ServerSessionState()
+        if session.connectionState != newState {
+            session.connectionState = newState
+            sessions[serverID] = session
+        }
+        if serverConnectionStates[serverID] != newState {
+            serverConnectionStates[serverID] = newState
+        }
+        if serverID == selectedServerID && connectionState != newState {
+            connectionState = newState
+        }
+    }
+
+    private func startPolling(for serverID: UUID, intervalSeconds: Double) {
+        pollTasks[serverID]?.cancel()
         let baseInterval = max(0.5, intervalSeconds)
-        pollTask = Task { [weak self] in
+        pollTasks[serverID] = Task { [weak self] in
             while !Task.isCancelled {
-                let sleepSeconds = self?.effectivePollInterval(baseInterval: baseInterval) ?? baseInterval
+                let sleepSeconds = self?.effectivePollInterval(for: serverID, baseInterval: baseInterval) ?? baseInterval
                 try? await Task.sleep(nanoseconds: UInt64(sleepSeconds * 1_000_000_000))
                 guard !Task.isCancelled else { return }
-                await self?.refreshNow()
+                await self?.refreshServer(serverID)
             }
         }
     }
 
-    private func effectivePollInterval(baseInterval: Double) -> Double {
-        if case .error = connectionState {
-            return max(4.0, baseInterval * 4.0)
+    private func effectivePollInterval(for serverID: UUID, baseInterval: Double) -> Double {
+        let state = serverConnectionStates[serverID] ?? .disconnected
+        let isSelected = (serverID == selectedServerID)
+        if case .error = state {
+            return isSelected ? max(4.0, baseInterval * 4.0) : max(15.0, baseInterval * 15.0)
         }
-        let hasActiveTraffic = globalStat.downloadSpeed > 0
-            || globalStat.uploadSpeed > 0
-            || tasks.contains(where: \.isFetchingMetadata)
+        let session = sessions[serverID]
+        let stat = session?.globalStat ?? GlobalStat()
+        let hasActiveTraffic = stat.downloadSpeed > 0
+            || stat.uploadSpeed > 0
+            || (session?.tasks.contains(where: \.isFetchingMetadata) ?? false)
         let windowVisible = Aria2FlowAppDelegate.shared?.hasVisibleMainWindow ?? true
-        switch (hasActiveTraffic, windowVisible) {
-        case (true, true):
-            return baseInterval
-        case (true, false):
-            return max(2.0, baseInterval * 2.0)
-        case (false, true):
-            return max(3.0, baseInterval * 3.0)
-        case (false, false):
-            return max(5.0, baseInterval * 5.0)
+
+        if isSelected {
+            switch (hasActiveTraffic, windowVisible) {
+            case (true, true): return baseInterval
+            case (true, false): return max(2.0, baseInterval * 2.0)
+            case (false, true): return max(3.0, baseInterval * 3.0)
+            case (false, false): return max(5.0, baseInterval * 5.0)
+            }
+        } else {
+            // Gentle background polling for non-selected servers (WS push events still wake immediately)
+            switch (hasActiveTraffic, windowVisible) {
+            case (true, true): return max(3.0, baseInterval * 3.0)
+            case (true, false): return max(5.0, baseInterval * 5.0)
+            case (false, true): return max(8.0, baseInterval * 8.0)
+            case (false, false): return max(12.0, baseInterval * 12.0)
+            }
         }
     }
 
     func refreshNow() async {
-        guard let client, !isRefreshingSnapshot else { return }
-        let gen = connectionGeneration
-        isRefreshingSnapshot = true
-        defer { isRefreshingSnapshot = false }
+        await refreshServer(selectedServerID)
+    }
+
+    func refreshServer(_ serverID: UUID) async {
+        guard let serverClient = clients[serverID],
+              !refreshingServerIDs.contains(serverID) else { return }
+        let gen = serverGenerations[serverID] ?? 0
+        refreshingServerIDs.insert(serverID)
+        defer { refreshingServerIDs.remove(serverID) }
+
         do {
-            let snapshot = try await client.fetchSnapshot()
-            guard gen == connectionGeneration, !Task.isCancelled else { return }
-            applySnapshot(snapshot)
-            if case .error = connectionState {
-                if let ver = try? await client.getVersion() {
-                    guard gen == connectionGeneration else { return }
-                    connectionState = .connected(transport: snapshot.transport, version: ver.version)
+            let snapshot = try await serverClient.fetchSnapshot()
+            guard (serverGenerations[serverID] ?? 0) == gen, !Task.isCancelled else { return }
+            applySnapshot(snapshot, for: serverID)
+
+            let currentState = serverConnectionStates[serverID] ?? .disconnected
+            if case .error = currentState {
+                if let ver = try? await serverClient.getVersion() {
+                    guard (serverGenerations[serverID] ?? 0) == gen else { return }
+                    setConnectionState(.connected(transport: snapshot.transport, version: ver.version), for: serverID)
                 } else {
-                    connectionState = .connected(transport: snapshot.transport, version: "")
+                    setConnectionState(.connected(transport: snapshot.transport, version: ""), for: serverID)
                 }
-            } else if case .connecting = connectionState {
-                connectionState = .connected(transport: snapshot.transport, version: "")
+            } else if case .connecting = currentState {
+                setConnectionState(.connected(transport: snapshot.transport, version: ""), for: serverID)
             }
 
-            if showInspector, let selected = primarySelectedTask {
+            if serverID == selectedServerID, showInspector, let selected = primarySelectedTask {
                 await refreshInspectorIfNeeded(for: selected, force: false)
             }
         } catch is CancellationError {
             return
         } catch {
-            guard gen == connectionGeneration, !Task.isCancelled else { return }
-            let msg = localizedErrorText(error, zh: isZH)
-            if case .error(let existing) = connectionState, existing == msg {
-                // Skip redundant @Observable invalidation while error persists
-            } else {
-                connectionState = .error(msg)
-            }
+            guard (serverGenerations[serverID] ?? 0) == gen, !Task.isCancelled else { return }
+            setConnectionState(.error(localizedErrorText(error, zh: isZH)), for: serverID)
         }
     }
 
-    private func applySnapshot(_ snapshot: Aria2Snapshot) {
+    private func applySnapshot(_ snapshot: Aria2Snapshot, for serverID: UUID) {
         let gids = snapshot.tasks.map(\.gid)
         timestampTracker.recordSeen(gids: gids, now: snapshot.fetchedAt)
 
-        // Detect newly started & newly completed downloads (including tasks added externally via browser extensions)
-        if hasCompletedInitialSnapshot {
+        var session = sessions[serverID] ?? ServerSessionState()
+
+        // Detect newly started & newly completed downloads across ALL connected servers
+        if session.hasCompletedInitialSnapshot {
             if notifyOnDownloadStart {
-                for task in snapshot.tasks where task.status == .active && !knownTaskGIDs.contains(task.gid) {
+                for task in snapshot.tasks where task.status == .active && !session.knownTaskGIDs.contains(task.gid) {
                     NotificationService.shared.notifyDownloadStarted(
                         name: task.displayName,
                         zh: isZH
@@ -581,7 +722,7 @@ final class AppStore {
                 }
             }
             if enableNotifications {
-                for task in snapshot.tasks where task.status == .complete && knownActiveGIDs.contains(task.gid) {
+                for task in snapshot.tasks where task.status == .complete && session.knownActiveGIDs.contains(task.gid) {
                     NotificationService.shared.notifyDownloadCompleted(
                         name: task.displayName,
                         sizeText: ByteFormatting.bytes(task.totalLength),
@@ -590,41 +731,41 @@ final class AppStore {
                 }
             }
         }
-        hasCompletedInitialSnapshot = true
-        knownTaskGIDs = Set(gids)
-        knownActiveGIDs = Set(snapshot.tasks.filter { $0.status == .active }.map(\.gid))
+        session.hasCompletedInitialSnapshot = true
+        session.knownTaskGIDs = Set(gids)
+        session.knownActiveGIDs = Set(snapshot.tasks.filter { $0.status == .active }.map(\.gid))
 
-        // Diff before mutating @Observable properties so idle polls trigger zero SwiftUI view redraws
-        if self.tasks != snapshot.tasks {
-            self.tasks = snapshot.tasks
-            self.recomputeFilterCounts()
-            self.recomputeDisplayedTasks()
+        let tasksChanged = (session.tasks != snapshot.tasks)
+        if tasksChanged {
+            session.tasks = snapshot.tasks
+            session.filterCounts = Self.computeFilterCounts(for: snapshot.tasks)
         }
-        if self.globalStat != snapshot.globalStat {
-            self.globalStat = snapshot.globalStat
+        let statChanged = (session.globalStat != snapshot.globalStat)
+        if statChanged {
+            session.globalStat = snapshot.globalStat
         }
-        self.updateDockBadge()
 
         // Append speed sample only while traffic is flowing (or once on transition to zero)
-        // so Swift Charts stops redrawing completely when idle at 0 B/s.
         let now = snapshot.fetchedAt
         let hasTraffic = snapshot.globalStat.downloadSpeed > 0 || snapshot.globalStat.uploadSpeed > 0
-        let lastHadTraffic = (globalSpeedHistory.last?.downloadBytesPerSec ?? 0) > 0
-            || (globalSpeedHistory.last?.uploadBytesPerSec ?? 0) > 0
-        if hasTraffic || lastHadTraffic || globalSpeedHistory.count < 2 {
-            globalSpeedHistory.append(SpeedSample(
+        let lastHadTraffic = (session.globalSpeedHistory.last?.downloadBytesPerSec ?? 0) > 0
+            || (session.globalSpeedHistory.last?.uploadBytesPerSec ?? 0) > 0
+        var speedHistoryChanged = false
+        if hasTraffic || lastHadTraffic || session.globalSpeedHistory.count < 2 {
+            session.globalSpeedHistory.append(SpeedSample(
                 timestamp: now,
                 downloadBytesPerSec: snapshot.globalStat.downloadSpeed,
                 uploadBytesPerSec: snapshot.globalStat.uploadSpeed
             ))
-            if globalSpeedHistory.count > 60 {
-                globalSpeedHistory.removeFirst(globalSpeedHistory.count - 60)
+            if session.globalSpeedHistory.count > 60 {
+                session.globalSpeedHistory.removeFirst(session.globalSpeedHistory.count - 60)
             }
+            speedHistoryChanged = true
         }
 
-        let currentGIDSet = knownTaskGIDs
+        var taskHistoryChanged = false
         for task in snapshot.tasks where task.status == .active || task.downloadSpeed > 0 || task.uploadSpeed > 0 {
-            var list = taskSpeedHistory[task.gid] ?? []
+            var list = session.taskSpeedHistory[task.gid] ?? []
             list.append(SpeedSample(
                 timestamp: now,
                 downloadBytesPerSec: task.downloadSpeed,
@@ -633,10 +774,37 @@ final class AppStore {
             if list.count > 60 {
                 list.removeFirst(list.count - 60)
             }
-            taskSpeedHistory[task.gid] = list
+            session.taskSpeedHistory[task.gid] = list
+            taskHistoryChanged = true
         }
-        if taskSpeedHistory.keys.contains(where: { !currentGIDSet.contains($0) }) {
-            taskSpeedHistory = taskSpeedHistory.filter { currentGIDSet.contains($0.key) }
+        if session.taskSpeedHistory.keys.contains(where: { !session.knownTaskGIDs.contains($0) }) {
+            session.taskSpeedHistory = session.taskSpeedHistory.filter { session.knownTaskGIDs.contains($0.key) }
+            taskHistoryChanged = true
+        }
+
+        sessions[serverID] = session
+
+        if serverStats[serverID] != snapshot.globalStat {
+            serverStats[serverID] = snapshot.globalStat
+        }
+        updateDockBadge()
+
+        // Project onto selected view properties only if this snapshot belongs to the active server
+        if serverID == selectedServerID {
+            if tasksChanged {
+                self.tasks = session.tasks
+                self.filterCounts = session.filterCounts
+                self.recomputeDisplayedTasks()
+            }
+            if statChanged {
+                self.globalStat = session.globalStat
+            }
+            if speedHistoryChanged {
+                self.globalSpeedHistory = session.globalSpeedHistory
+            }
+            if taskHistoryChanged {
+                self.taskSpeedHistory = session.taskSpeedHistory
+            }
         }
     }
 
@@ -665,8 +833,9 @@ final class AppStore {
             selectedServerID = profile.id
             UserDefaults.standard.set(profile.id.uuidString, forKey: "aria2flow.selectedServerID")
             serverEditorContext = nil
+            projectSessionToSelectedView(profile.id)
             showBanner(tr(isZH, "Saved server '\(profile.name)'", "已保存服务器「\(profile.name)」"))
-            Task { await connect(to: profile.id) }
+            connectInBackground(to: profile.id)
         } catch {
             showBanner(error.localizedDescription, isError: true)
         }
@@ -675,6 +844,7 @@ final class AppStore {
     func deleteServer(_ profile: ServerProfile) {
         do {
             profiles = try repository.delete(id: profile.id, from: profiles)
+            disconnectServer(profile.id)
             if selectedServerID == profile.id {
                 selectServer(profiles[0].id)
             }
@@ -847,7 +1017,13 @@ final class AppStore {
             let clearedGIDs = Set(targets.map(\.gid))
             selectedTaskIDs.subtract(clearedGIDs)
             tasks.removeAll { clearedGIDs.contains($0.gid) }
-            recomputeFilterCounts()
+            filterCounts = Self.computeFilterCounts(for: tasks)
+            recomputeDisplayedTasks()
+            if var currentSession = sessions[selectedServerID] {
+                currentSession.tasks = tasks
+                currentSession.filterCounts = filterCounts
+                sessions[selectedServerID] = currentSession
+            }
 
             if deleteFiles {
                 let profile = selectedProfile
@@ -934,8 +1110,9 @@ final class AppStore {
     }
 
     func updateDockBadge() {
-        let newBadge: String? = (showDockIconSpeed && globalStat.downloadSpeed > 0)
-            ? ByteFormatting.compactSpeed(globalStat.downloadSpeed)
+        let totalSpeed = aggregateDownloadSpeed
+        let newBadge: String? = (showDockIconSpeed && totalSpeed > 0)
+            ? ByteFormatting.compactSpeed(totalSpeed)
             : nil
         if lastDockBadgeLabel != newBadge {
             lastDockBadgeLabel = newBadge
@@ -1157,9 +1334,9 @@ final class AppStore {
             )
             await refreshLocalDaemonStatus()
             showBanner(tr(isZH, "Started local aria2c daemon", "已启动本地 aria2c 服务"))
-            if selectedProfile.isLocalManaged {
+            if profiles.contains(where: { $0.id == localProfile.id }) {
                 try? await Task.sleep(nanoseconds: 500_000_000)
-                await connect(to: selectedServerID)
+                connectInBackground(to: localProfile.id)
             }
         } catch {
             await refreshLocalDaemonStatus()
