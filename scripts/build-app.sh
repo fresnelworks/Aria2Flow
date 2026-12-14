@@ -53,11 +53,14 @@ swift "$ROOT_DIR/Packaging/generate_icon.swift" "$ICONSET_DIR"
 iconutil -c icns "$ICONSET_DIR" -o "$APP_DIR/Contents/Resources/AppIcon.icns"
 rm -rf "$ICONSET_DIR"
 
-# Render Info.plist
+# Render Info.plist (use '|' delimiter so Base64 Sparkle keys containing '/' never break sed)
+ESCAPED_VERSION="${VERSION//&/\\&}"
+ESCAPED_BUILD="${BUILD_NUMBER//&/\\&}"
+ESCAPED_EDKEY="${SPARKLE_EDKEY//&/\\&}"
 sed \
-    -e "s/__VERSION__/$VERSION/g" \
-    -e "s/__BUILD__/$BUILD_NUMBER/g" \
-    -e "s/__SPARKLE_EDKEY__/$SPARKLE_EDKEY/g" \
+    -e "s|__VERSION__|$ESCAPED_VERSION|g" \
+    -e "s|__BUILD__|$ESCAPED_BUILD|g" \
+    -e "s|__SPARKLE_EDKEY__|$ESCAPED_EDKEY|g" \
     "$ROOT_DIR/Packaging/Info.plist" > "$APP_DIR/Contents/Info.plist"
 
 # Sign Sparkle nested components & main bundle

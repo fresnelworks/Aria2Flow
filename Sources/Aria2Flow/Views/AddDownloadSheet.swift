@@ -43,6 +43,7 @@ struct AddDownloadSheet: View {
                         .scrollContentBackground(.hidden)
                         .padding(6)
                         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 6))
+                        .disabled(isSubmitting)
 
                     HStack {
                         Button {
@@ -50,6 +51,7 @@ struct AddDownloadSheet: View {
                         } label: {
                             Label(tr(store.isZH, "Choose .torrent / .metalink…", "选择 .torrent / .metalink…"), systemImage: "doc.badge.plus")
                         }
+                        .disabled(isSubmitting)
 
                         if !selectedFiles.isEmpty {
                             Text("\(selectedFiles.count) \(tr(store.isZH, "file(s) attached", "个文件已附加"))")
@@ -60,6 +62,7 @@ struct AddDownloadSheet: View {
                             }
                             .buttonStyle(.link)
                             .font(.caption)
+                            .disabled(isSubmitting)
                         }
                         Spacer()
                     }
@@ -147,7 +150,10 @@ struct AddDownloadSheet: View {
             allowsMultipleSelection: true
         ) { result in
             if case .success(let urls) = result {
-                selectedFiles.append(contentsOf: urls)
+                var seen = Set(selectedFiles)
+                for url in urls where seen.insert(url).inserted {
+                    selectedFiles.append(url)
+                }
             }
         }
     }
@@ -168,7 +174,10 @@ struct AddDownloadSheet: View {
             }
             urlsText = merged.joined(separator: "\n")
             store.pendingDroppedURIs.removeAll()
-        } else if allowClipboardFallback && urlsText.isEmpty,
+        } else if allowClipboardFallback
+                    && urlsText.isEmpty
+                    && store.pendingDroppedFiles.isEmpty
+                    && selectedFiles.isEmpty,
                   let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
                   ["http://", "https://", "ftp://", "sftp://", "magnet:?"].contains(where: { clip.lowercased().hasPrefix($0) }) {
             urlsText = clip
@@ -198,12 +207,45 @@ struct AddDownloadSheet: View {
             opts[k] = v
         }
 
-        let uris = parsedURIs
-        let files = selectedFiles
+        let submittedURIs = parsedURIs
+        let submittedFiles = selectedFiles
         Task {
-            let ok = await store.addDownloads(uris: uris, torrentFiles: files, options: opts)
+            let result = await store.addDownloads(uris: submittedURIs, torrentFiles: submittedFiles, options: opts)
             isSubmitting = false
-            if ok {
+
+            // Remove accepted items by exact occurrence count so duplicate unsubmitted entries and
+            // concurrently dropped/edited entries are preserved cleanly.
+            let acceptedURICount = max(0, submittedURIs.count - result.remainingURIs.count)
+            if acceptedURICount > 0 {
+                var toDrop: [String: Int] = [:]
+                for uri in submittedURIs.prefix(acceptedURICount) {
+                    toDrop[uri, default: 0] += 1
+                }
+                let updatedURIs = parsedURIs.filter { uri in
+                    if let c = toDrop[uri], c > 0 {
+                        toDrop[uri] = c - 1
+                        return false
+                    }
+                    return true
+                }
+                urlsText = updatedURIs.joined(separator: "\n")
+            }
+            let acceptedFileCount = max(0, submittedFiles.count - result.remainingFiles.count)
+            if acceptedFileCount > 0 {
+                var filesToDrop: [URL: Int] = [:]
+                for file in submittedFiles.prefix(acceptedFileCount) {
+                    filesToDrop[file, default: 0] += 1
+                }
+                selectedFiles = selectedFiles.filter { file in
+                    if let c = filesToDrop[file], c > 0 {
+                        filesToDrop[file] = c - 1
+                        return false
+                    }
+                    return true
+                }
+            }
+
+            if result.succeededAll && parsedURIs.isEmpty && selectedFiles.isEmpty {
                 dismiss()
             }
         }

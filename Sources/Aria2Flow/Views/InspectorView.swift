@@ -25,12 +25,13 @@ struct InspectorView: View {
     @State private var activeTab: InspectorTab = .overview
     @State private var selectedFileIndices: Set<Int> = []
     @State private var fileSelectionDirty: Bool = false
+    @State private var fileSelectionRevision: Int = 0
     @State private var editingOptionKey: String?
     @State private var editingOptionValue: String = ""
     @State private var customOptionKey: String = ""
     @State private var customOptionValue: String = ""
     @State private var newMirrorURI: String = ""
-    @State private var expandedFolderIDs: Set<String> = []
+    @State private var folderExpansionState: [String: Bool] = [:]
 
     var body: some View {
         Group {
@@ -64,18 +65,24 @@ struct InspectorView: View {
                     }
                 }
                 .onChange(of: task.gid) { _, _ in
-                    syncFileSelection()
+                    editingOptionKey = nil
+                    editingOptionValue = ""
+                    newMirrorURI = ""
+                    folderExpansionState = [:]
+                    fileSelectionRevision += 1
+                    syncFileSelection(for: task)
                     if !task.isBitTorrent && activeTab == .peers {
                         activeTab = .overview
                     }
                 }
                 .onChange(of: store.inspectedFiles) { _, _ in
                     if !fileSelectionDirty {
-                        syncFileSelection()
+                        syncFileSelection(for: task)
                     }
                 }
                 .onAppear {
-                    syncFileSelection()
+                    syncFileSelection(for: task)
+                    Task { await store.refreshInspectorIfNeeded(for: task, force: true) }
                 }
             } else if store.selectedTasks.count > 1 {
                 let selected = store.selectedTasks
@@ -159,8 +166,11 @@ struct InspectorView: View {
         task.isBitTorrent ? InspectorTab.allCases : [.overview, .files, .options]
     }
 
-    private func syncFileSelection() {
-        selectedFileIndices = Set(store.inspectedFiles.filter(\.selected).map(\.index))
+    private func syncFileSelection(for task: DownloadTask) {
+        let source = (store.inspectedTaskGID == task.gid && !store.inspectedFiles.isEmpty)
+            ? store.inspectedFiles
+            : task.files
+        selectedFileIndices = Set(source.filter(\.selected).map(\.index))
         fileSelectionDirty = false
     }
 
@@ -288,15 +298,19 @@ struct InspectorView: View {
             }
         }
 
-        if let errCode = task.errorCode, let errMsg = task.errorMessage {
+        if task.errorCode != nil || task.errorMessage != nil {
             VStack(alignment: .leading, spacing: 4) {
-                Text(tr(store.isZH, "Error \(errCode)", "错误 \(errCode)"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(FlowPalette.danger)
-                Text(errMsg)
-                    .font(.caption)
-                    .foregroundStyle(FlowPalette.danger.opacity(0.9))
-                    .textSelection(.enabled)
+                if let errCode = task.errorCode {
+                    Text(tr(store.isZH, "Error \(errCode)", "错误 \(errCode)"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(FlowPalette.danger)
+                }
+                if let errMsg = task.errorMessage {
+                    Text(errMsg)
+                        .font(.caption)
+                        .foregroundStyle(FlowPalette.danger.opacity(0.9))
+                        .textSelection(.enabled)
+                }
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -347,7 +361,9 @@ struct InspectorView: View {
 
     @ViewBuilder
     private func filesSection(_ task: DownloadTask) -> some View {
-        let files = store.inspectedFiles.isEmpty ? task.files : store.inspectedFiles
+        let files = (store.inspectedTaskGID == task.gid && !store.inspectedFiles.isEmpty)
+            ? store.inspectedFiles
+            : task.files
         let tree = FileTreeBuilder.build(files: files, baseDir: task.dir)
         let useTree = FileTreeBuilder.hasNestedFolders(tree)
 
@@ -366,6 +382,7 @@ struct InspectorView: View {
                     Spacer()
                     Button(tr(store.isZH, "All", "全选")) {
                         selectedFileIndices = Set(files.map(\.index))
+                        fileSelectionRevision += 1
                         fileSelectionDirty = true
                     }
                     .buttonStyle(.borderless)
@@ -374,6 +391,7 @@ struct InspectorView: View {
 
                     Button(tr(store.isZH, "None", "全不选")) {
                         selectedFileIndices.removeAll()
+                        fileSelectionRevision += 1
                         fileSelectionDirty = true
                     }
                     .buttonStyle(.borderless)
@@ -390,9 +408,16 @@ struct InspectorView: View {
                         .foregroundStyle(FlowPalette.warning)
                     Spacer()
                     Button(tr(store.isZH, "Apply", "应用")) {
+                        let submittedGID = task.gid
+                        let submittedRev = fileSelectionRevision
+                        let indices = Array(selectedFileIndices)
                         Task {
-                            await store.applyFileSelection(gid: task.gid, selectedIndices: Array(selectedFileIndices))
-                            fileSelectionDirty = false
+                            let ok = await store.applyFileSelection(gid: submittedGID, selectedIndices: indices)
+                            if ok,
+                               store.primarySelectedTask?.gid == submittedGID,
+                               fileSelectionRevision == submittedRev {
+                                fileSelectionDirty = false
+                            }
                         }
                     }
                     .buttonStyle(.borderedProminent)
@@ -492,6 +517,7 @@ struct InspectorView: View {
                 set: { checked in
                     if checked { selectedFileIndices.insert(file.index) }
                     else { selectedFileIndices.remove(file.index) }
+                    fileSelectionRevision += 1
                     fileSelectionDirty = true
                 }
             ))
@@ -529,10 +555,9 @@ struct InspectorView: View {
         let leafIndices = node.leafFileIndices
         let allSelected = !leafIndices.isEmpty && leafIndices.allSatisfy { selectedFileIndices.contains($0) }
         let isExpanded = Binding<Bool>(
-            get: { expandedFolderIDs.contains(node.id) || depth == 0 },
+            get: { folderExpansionState[node.id] ?? (depth == 0) },
             set: { open in
-                if open { expandedFolderIDs.insert(node.id) }
-                else { expandedFolderIDs.remove(node.id) }
+                folderExpansionState[node.id] = open
             }
         )
 
@@ -553,6 +578,7 @@ struct InspectorView: View {
                                 if checked { selectedFileIndices.insert(idx) }
                                 else { selectedFileIndices.remove(idx) }
                             }
+                            fileSelectionRevision += 1
                             fileSelectionDirty = true
                         }
                     ))
@@ -630,7 +656,7 @@ struct InspectorView: View {
                     .tracking(0.6)
                     .foregroundStyle(.tertiary)
 
-                ForEach(trackers, id: \.self) { tracker in
+                ForEach(Array(trackers.enumerated()), id: \.offset) { _, tracker in
                     Text(tracker)
                         .font(.system(size: 10.5).monospaced())
                         .foregroundStyle(.secondary)

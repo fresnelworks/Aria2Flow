@@ -178,10 +178,33 @@ private struct GlobalOptionsSettingsTab: View {
 
     private var pendingChanges: [String: String] {
         var delta: [String: String] = [:]
-        for (k, v) in draftValues where (store.globalOptions[k] ?? "") != v {
+        for (k, v) in draftValues {
+            let original = store.globalOptions[k] ?? ""
+            if original == v { continue }
+            if k.hasSuffix("-limit"),
+               let origBytes = Self.normalizedSpeedBytes(original),
+               let draftBytes = Self.normalizedSpeedBytes(v),
+               origBytes == draftBytes {
+                continue
+            }
             delta[k] = v
         }
         return delta
+    }
+
+    private static func normalizedSpeedBytes(_ raw: String) -> Int64? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if trimmed.isEmpty || trimmed == "0" { return 0 }
+        if trimmed.hasSuffix("M"), let val = Int64(trimmed.dropLast()), val >= 0 {
+            let (bytes, overflow) = val.multipliedReportingOverflow(by: 1_048_576)
+            return overflow ? nil : bytes
+        }
+        if trimmed.hasSuffix("K"), let val = Int64(trimmed.dropLast()), val >= 0 {
+            let (bytes, overflow) = val.multipliedReportingOverflow(by: 1024)
+            return overflow ? nil : bytes
+        }
+        guard let val = Int64(trimmed), val >= 0 else { return nil }
+        return val
     }
 
     private var hasUnsavedChanges: Bool {
@@ -310,6 +333,10 @@ private struct GlobalOptionsSettingsTab: View {
             .padding(.vertical, 11)
         }
         .onAppear {
+            reloadOptions()
+        }
+        .onChange(of: store.selectedServerID) { _, _ in
+            draftValues = [:]
             reloadOptions()
         }
     }
@@ -680,19 +707,38 @@ private struct GlobalOptionsSettingsTab: View {
     }
 
     private func reloadOptions() {
+        let targetServerID = store.selectedServerID
+        let snapshotBeforeReload = draftValues
         Task {
-            await store.loadGlobalOptions()
-            draftValues = store.globalOptions
+            let loaded = await store.loadGlobalOptions()
+            guard loaded && store.selectedServerID == targetServerID else { return }
+            if snapshotBeforeReload.isEmpty {
+                draftValues = store.globalOptions
+            } else {
+                // Merge reloaded server values without clobbering edits made while the reload was in flight.
+                for (k, serverVal) in store.globalOptions where draftValues[k] == snapshotBeforeReload[k] {
+                    draftValues[k] = serverVal
+                }
+                for k in Array(draftValues.keys) where store.globalOptions[k] == nil && draftValues[k] == snapshotBeforeReload[k] {
+                    draftValues.removeValue(forKey: k)
+                }
+            }
         }
     }
 
     private func applyChanges() {
         let delta = pendingChanges
         guard !delta.isEmpty else { return }
+        let targetServerID = store.selectedServerID
         isSaving = true
         Task {
-            await store.saveGlobalOptions(delta)
-            draftValues = store.globalOptions
+            let ok = await store.saveGlobalOptions(delta)
+            if ok && store.selectedServerID == targetServerID {
+                // Only sync keys that were NOT concurrently edited while the save was in flight.
+                for (k, sentVal) in delta where draftValues[k] == sentVal {
+                    draftValues[k] = store.globalOptions[k] ?? sentVal
+                }
+            }
             isSaving = false
         }
     }
@@ -749,30 +795,41 @@ private struct SpeedLimitRow: View {
         LabeledContent {
             HStack(spacing: 8) {
                 if isLimited {
-                    TextField("", text: $amountText)
+                    TextField("", text: Binding(
+                        get: { amountText },
+                        set: { newValue in
+                            amountText = newValue
+                            pushToRaw()
+                        }
+                    ))
                         .textFieldStyle(.roundedBorder)
                         .multilineTextAlignment(.trailing)
                         .font(.callout.monospacedDigit())
                         .frame(width: 68)
-                        .onChange(of: amountText) { _, _ in pushToRaw() }
 
-                    Picker("", selection: $unit) {
+                    Picker("", selection: Binding(
+                        get: { unit },
+                        set: { newUnit in
+                            unit = newUnit
+                            pushToRaw()
+                        }
+                    )) {
                         ForEach(SpeedLimitUnit.allCases) { u in
                             Text(u.label).tag(u)
                         }
                     }
                     .labelsHidden()
                     .frame(width: 78)
-                    .onChange(of: unit) { _, _ in pushToRaw() }
                 } else {
                     Text(tr(zh, "Unlimited", "不限速"))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
 
-                Toggle("", isOn: $isLimited)
-                    .labelsHidden()
-                    .onChange(of: isLimited) { _, limited in
+                Toggle("", isOn: Binding(
+                    get: { isLimited },
+                    set: { limited in
+                        isLimited = limited
                         if limited {
                             if amountText.isEmpty || amountText == "0" {
                                 amountText = "10"
@@ -783,6 +840,8 @@ private struct SpeedLimitRow: View {
                             rawValue = "0"
                         }
                     }
+                ))
+                .labelsHidden()
             }
         } label: {
             VStack(alignment: .leading, spacing: 2) {
@@ -828,10 +887,16 @@ private struct SpeedLimitRow: View {
 
     private func pushToRaw() {
         let digits = amountText.filter(\.isNumber)
-        guard let num = Int(digits), num > 0 else {
+        guard let num = Int64(digits), num > 0 else {
             return
         }
-        rawValue = "\(num)\(unit.rawValue)"
+        // Prevent Int64 byte overflow in aria2 / pendingChanges
+        let maxAllowed: Int64 = (unit == .mbps) ? (Int64.max / 1_048_576) : (Int64.max / 1024)
+        let clamped = min(num, maxAllowed)
+        if clamped != num {
+            amountText = "\(clamped)"
+        }
+        rawValue = "\(clamped)\(unit.rawValue)"
     }
 }
 
@@ -913,6 +978,9 @@ private struct LocalDaemonSettingsTab: View {
         }
         .formStyle(.grouped)
         .onAppear {
+            Task { await store.refreshLocalDaemonStatus() }
+        }
+        .onChange(of: store.customAria2cPath) { _, _ in
             Task { await store.refreshLocalDaemonStatus() }
         }
         .sheet(isPresented: $showLogsSheet) {

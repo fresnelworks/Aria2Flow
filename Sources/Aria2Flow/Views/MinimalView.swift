@@ -162,6 +162,7 @@ struct MinimalView: View {
             )
             .textFieldStyle(.plain)
             .font(.system(size: 12.5))
+            .disabled(isSubmitting)
             .onSubmit(submitURL)
 
             QuietIconButton(
@@ -253,12 +254,15 @@ struct MinimalView: View {
                 size: 5.5
             )
 
-            if case .error = store.connectionState {
-                Text(tr(store.isZH, "Offline", "未连接"))
+            if case .error(let message) = store.connectionState {
+                Text(message)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(FlowPalette.danger)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(message)
 
-                Spacer()
+                Spacer(minLength: 6)
 
                 Button {
                     store.openNewServerEditor()
@@ -324,6 +328,7 @@ struct MinimalView: View {
     }
 
     private func submitURL() {
+        guard !isSubmitting else { return }
         let raw = urlInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
         isSubmitting = true
@@ -332,12 +337,27 @@ struct MinimalView: View {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         Task {
-            let ok = await store.addDownloads(uris: lines, torrentFiles: [], options: [:])
+            let result = await store.addDownloads(uris: lines, torrentFiles: [], options: [:])
             isSubmitting = false
-            if ok {
-                withAnimation(FlowMotion.snappy) {
-                    urlInput = ""
+            let acceptedCount = max(0, lines.count - result.remainingURIs.count)
+            guard acceptedCount > 0 else { return }
+            var toDrop: [String: Int] = [:]
+            for uri in lines.prefix(acceptedCount) {
+                toDrop[uri, default: 0] += 1
+            }
+            let currentLines = urlInput
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { line in
+                    guard !line.isEmpty else { return false }
+                    if let c = toDrop[line], c > 0 {
+                        toDrop[line] = c - 1
+                        return false
+                    }
+                    return true
                 }
+            withAnimation(FlowMotion.snappy) {
+                urlInput = currentLines.joined(separator: "\n")
             }
         }
     }

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public struct LocalDaemonStatus: Sendable, Equatable {
@@ -25,15 +26,36 @@ private final class ManagedProcessBox: @unchecked Sendable {
         process = newProcess
     }
 
-    func takeAndTerminate() {
+    func takeAndTerminate(gracefulTimeoutSeconds: TimeInterval = 2.0) {
         lock.lock()
         let proc = process
         process = nil
         lock.unlock()
-        if let proc, proc.isRunning {
-            proc.terminate()
-            proc.waitUntilExit()
+        guard let proc, proc.isRunning else { return }
+
+        proc.terminate()
+        if waitForExit(proc, timeout: gracefulTimeoutSeconds) {
+            return
         }
+        // aria2c treats a second SIGTERM as immediate shutdown while still flushing session state.
+        if proc.isRunning {
+            proc.terminate()
+            if waitForExit(proc, timeout: 1.0) {
+                return
+            }
+        }
+        if proc.isRunning {
+            _ = Darwin.kill(proc.processIdentifier, SIGKILL)
+            _ = waitForExit(proc, timeout: 0.5)
+        }
+    }
+
+    private func waitForExit(_ proc: Process, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while proc.isRunning && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        return !proc.isRunning
     }
 }
 
@@ -190,8 +212,14 @@ public actor LocalAria2Manager {
         guard let data = try? Data(contentsOf: logFileURL) else {
             return ""
         }
-        let slice = data.count > maxBytes ? data.suffix(maxBytes) : data
-        return String(data: slice, encoding: .utf8) ?? ""
+        var slice = data.count > maxBytes ? data.suffix(maxBytes) : data
+        if data.count > maxBytes {
+            // Advance past any leading UTF-8 continuation bytes so slicing mid-character never blanks the log.
+            while let first = slice.first, (first & 0xC0) == 0x80 {
+                slice = slice.dropFirst()
+            }
+        }
+        return String(decoding: slice, as: UTF8.self)
     }
 
     public func readConfig() -> String {

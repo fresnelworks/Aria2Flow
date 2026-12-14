@@ -16,6 +16,9 @@ public struct RPCEndpoints: Sendable, Equatable {
 
 public struct SmartServerInput: Sendable, Equatable {
     public let cleanRPCURL: String
+    /// Clean address with embedded credentials stripped while preserving schemeless input
+    /// so `Aria2Client.autoDetect` can still probe HTTPS and HTTP candidates.
+    public let cleanAddress: String
     public let suggestedName: String
     public let extractedRPCSecret: String?
     public let extractedBasicUsername: String?
@@ -67,8 +70,20 @@ public enum RPCURLBuilder {
             ? endpoints.webSocketURL.absoluteString
             : endpoints.httpURL.absoluteString
 
+        let cleanAddress: String
+        if hadExplicitScheme {
+            cleanAddress = cleanURL
+        } else {
+            let formattedHost = (host.contains(":") && !(host.hasPrefix("[") && host.hasSuffix("]"))) ? "[\(host)]" : host
+            let portPart = comps.port.map { ":\($0)" } ?? ""
+            let pathPart = comps.percentEncodedPath
+            let queryPart = comps.percentEncodedQuery.map { "?\($0)" } ?? ""
+            cleanAddress = "\(formattedHost)\(portPart)\(pathPart)\(queryPart)"
+        }
+
         return SmartServerInput(
             cleanRPCURL: cleanURL,
+            cleanAddress: cleanAddress,
             suggestedName: host,
             extractedRPCSecret: extractedRPCSecret,
             extractedBasicUsername: extractedBasicUser,
@@ -162,7 +177,8 @@ public enum RPCURLBuilder {
         return escaped
     }
 
-    private static func escapeNonASCII(_ input: String) -> String {
+    /// Escapes only spaces, control chars, and non-ASCII bytes without double-encoding existing `%XX` sequences.
+    public static func escapeNonASCII(_ input: String) -> String {
         var result = ""
         result.reserveCapacity(input.utf8.count)
         for scalar in input.unicodeScalars {

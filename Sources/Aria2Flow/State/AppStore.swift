@@ -105,6 +105,16 @@ struct ServerEditorContext: Identifiable {
     let isNew: Bool
 }
 
+struct AddDownloadsResult {
+    let addedCount: Int
+    let remainingURIs: [String]
+    let remainingFiles: [URL]
+
+    var succeededAll: Bool {
+        addedCount > 0 && remainingURIs.isEmpty && remainingFiles.isEmpty
+    }
+}
+
 private struct ServerSessionState {
     var connectionState: ConnectionState = .disconnected
     var tasks: [DownloadTask] = []
@@ -115,6 +125,10 @@ private struct ServerSessionState {
     var hasCompletedInitialSnapshot: Bool = false
     var knownTaskGIDs: Set<String> = []
     var knownActiveGIDs: Set<String> = []
+    var knownWaitingGIDs: Set<String> = []
+    var knownNonStoppedGIDs: Set<String> = []
+    var knownCompletedGIDs: Set<String> = []
+    var recentlyAddedGIDs: Set<String> = []
 }
 
 @MainActor
@@ -232,6 +246,8 @@ final class AppStore {
     private var serverGenerations: [UUID: Int] = [:]
     private var pollTasks: [UUID: Task<Void, Never>] = [:]
     private var refreshingServerIDs: Set<UUID> = []
+    private var inspectorLoadGeneration: Int = 0
+    private var globalOptionsLoadGeneration: Int = 0
     private var lastDockBadgeLabel: String?
     private var hasBootstrapped: Bool = false
     private var bannerDismissTask: Task<Void, Never>?
@@ -337,14 +353,24 @@ final class AppStore {
     }
 
     var selectedTasks: [DownloadTask] {
-        tasks.filter { selectedTaskIDs.contains($0.gid) }
+        filteredTasks.filter { selectedTaskIDs.contains($0.gid) }
+    }
+
+    var canPauseSelected: Bool {
+        selectedTasks.contains { $0.status == .active || $0.status == .waiting }
+    }
+
+    var canResumeSelected: Bool {
+        selectedTasks.contains { $0.status == .paused }
+    }
+
+    var canTogglePauseSelected: Bool {
+        canPauseSelected || canResumeSelected
     }
 
     var primarySelectedTask: DownloadTask? {
-        if selectedTaskIDs.count == 1, let gid = selectedTaskIDs.first {
-            return tasks.first(where: { $0.gid == gid })
-        }
-        return nil
+        let visibleSelected = selectedTasks
+        return visibleSelected.count == 1 ? visibleSelected.first : nil
     }
 
     private func recomputeDisplayedTasks() {
@@ -405,6 +431,13 @@ final class AppStore {
         if filteredTasks != sorted {
             filteredTasks = sorted
         }
+        if !selectedTaskIDs.isEmpty {
+            let visibleGIDs = Set(sorted.map(\.gid))
+            let pruned = selectedTaskIDs.intersection(visibleGIDs)
+            if pruned != selectedTaskIDs {
+                selectedTaskIDs = pruned
+            }
+        }
     }
 
     func canRevealTask(_ task: DownloadTask) -> Bool {
@@ -455,7 +488,10 @@ final class AppStore {
         Task {
             await refreshLocalDaemonStatus()
             if autoStartLocalDaemon && profiles.contains(where: \.isLocalManaged) {
-                await startLocalDaemon(silentIfMissing: true)
+                let started = await startLocalDaemon(silentIfMissing: true, reconnect: false)
+                if started {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                }
             }
             // Connect to all configured servers concurrently for seamless 0ms switching
             for profile in profiles {
@@ -493,12 +529,7 @@ final class AppStore {
 
         selectedServerID = id
         UserDefaults.standard.set(id.uuidString, forKey: "aria2flow.selectedServerID")
-        selectedTaskIDs.removeAll()
-        inspectedTaskGID = nil
-        inspectedFiles.removeAll()
-        inspectedPeers.removeAll()
-        inspectedOptions.removeAll()
-        globalOptions.removeAll()
+        clearServerScopedUIState(clearSelection: true)
 
         projectSessionToSelectedView(id)
 
@@ -508,6 +539,21 @@ final class AppStore {
             // Kick off an immediate refresh & switch this server to foreground polling cadence
             Task { await refreshServer(id) }
         }
+    }
+
+    private func clearServerScopedUIState(clearSelection: Bool) {
+        if clearSelection {
+            selectedTaskIDs.removeAll()
+        }
+        inspectorLoadGeneration += 1
+        inspectedTaskGID = nil
+        inspectedFiles.removeAll()
+        inspectedPeers.removeAll()
+        inspectedOptions.removeAll()
+        isLoadingInspector = false
+        globalOptionsLoadGeneration += 1
+        globalOptions.removeAll()
+        isLoadingGlobalOptions = false
     }
 
     private func projectSessionToSelectedView(_ id: UUID) {
@@ -604,7 +650,9 @@ final class AppStore {
                 return
             }
             setConnectionState(.error(localizedErrorText(error, zh: isZH)), for: serverID)
-            startPolling(for: serverID, intervalSeconds: max(3.0, profile.refreshIntervalSeconds))
+            if clients[serverID] != nil {
+                startPolling(for: serverID, intervalSeconds: max(3.0, profile.refreshIntervalSeconds))
+            }
         }
     }
 
@@ -683,14 +731,19 @@ final class AppStore {
             applySnapshot(snapshot, for: serverID)
 
             let currentState = serverConnectionStates[serverID] ?? .disconnected
-            if case .error = currentState {
+            switch currentState {
+            case .connected(let prevTransport, let prevVersion):
+                if prevTransport != snapshot.transport {
+                    setConnectionState(.connected(transport: snapshot.transport, version: prevVersion), for: serverID)
+                }
+            case .error:
                 if let ver = try? await serverClient.getVersion() {
                     guard (serverGenerations[serverID] ?? 0) == gen else { return }
                     setConnectionState(.connected(transport: snapshot.transport, version: ver.version), for: serverID)
                 } else {
                     setConnectionState(.connected(transport: snapshot.transport, version: ""), for: serverID)
                 }
-            } else if case .connecting = currentState {
+            case .connecting, .disconnected:
                 setConnectionState(.connected(transport: snapshot.transport, version: ""), for: serverID)
             }
 
@@ -714,7 +767,12 @@ final class AppStore {
         // Detect newly started & newly completed downloads across ALL connected servers
         if session.hasCompletedInitialSnapshot {
             if notifyOnDownloadStart {
-                for task in snapshot.tasks where task.status == .active && !session.knownTaskGIDs.contains(task.gid) {
+                for task in snapshot.tasks
+                where task.status == .active
+                    && !task.isFetchingMetadata
+                    && !session.knownActiveGIDs.contains(task.gid)
+                    && (!session.knownTaskGIDs.contains(task.gid) || session.knownWaitingGIDs.contains(task.gid))
+                {
                     NotificationService.shared.notifyDownloadStarted(
                         name: task.displayName,
                         zh: isZH
@@ -722,7 +780,12 @@ final class AppStore {
                 }
             }
             if enableNotifications {
-                for task in snapshot.tasks where task.status == .complete && session.knownActiveGIDs.contains(task.gid) {
+                for task in snapshot.tasks
+                where task.status == .complete
+                    && !task.isMetadataOnly
+                    && !session.knownCompletedGIDs.contains(task.gid)
+                    && (session.knownNonStoppedGIDs.contains(task.gid) || session.recentlyAddedGIDs.contains(task.gid))
+                {
                     NotificationService.shared.notifyDownloadCompleted(
                         name: task.displayName,
                         sizeText: ByteFormatting.bytes(task.totalLength),
@@ -734,6 +797,11 @@ final class AppStore {
         session.hasCompletedInitialSnapshot = true
         session.knownTaskGIDs = Set(gids)
         session.knownActiveGIDs = Set(snapshot.tasks.filter { $0.status == .active }.map(\.gid))
+        session.knownWaitingGIDs = Set(snapshot.tasks.filter { $0.status == .waiting }.map(\.gid))
+        session.knownNonStoppedGIDs = Set(snapshot.tasks.filter { $0.status.isRunningOrQueued }.map(\.gid))
+        let completedNow = Set(snapshot.tasks.filter { $0.status == .complete }.map(\.gid))
+        session.knownCompletedGIDs = completedNow
+        session.recentlyAddedGIDs.subtract(completedNow)
 
         let tasksChanged = (session.tasks != snapshot.tasks)
         if tasksChanged {
@@ -819,25 +887,34 @@ final class AppStore {
     }
 
     func openEditServerEditor(_ profile: ServerProfile) {
-        let resolved = repository.resolve(profile)
-        serverEditorContext = ServerEditorContext(
-            profile: resolved.profile,
-            secrets: resolved.secrets,
-            isNew: false
-        )
+        do {
+            let resolved = try repository.resolveStrict(profile)
+            serverEditorContext = ServerEditorContext(
+                profile: resolved.profile,
+                secrets: resolved.secrets,
+                isNew: false
+            )
+        } catch {
+            showBanner(localizedErrorText(error, zh: isZH), isError: true)
+        }
     }
 
-    func saveServer(_ profile: ServerProfile, secrets: ServerSecrets) {
+    @discardableResult
+    func saveServer(_ profile: ServerProfile, secrets: ServerSecrets) -> Bool {
         do {
+            let switchedServer = (selectedServerID != profile.id)
             profiles = try repository.save(profile, secrets: secrets, in: profiles)
             selectedServerID = profile.id
             UserDefaults.standard.set(profile.id.uuidString, forKey: "aria2flow.selectedServerID")
             serverEditorContext = nil
+            clearServerScopedUIState(clearSelection: switchedServer)
             projectSessionToSelectedView(profile.id)
             showBanner(tr(isZH, "Saved server '\(profile.name)'", "已保存服务器「\(profile.name)」"))
             connectInBackground(to: profile.id)
+            return true
         } catch {
-            showBanner(error.localizedDescription, isError: true)
+            showBanner(localizedErrorText(error, zh: isZH), isError: true)
+            return false
         }
     }
 
@@ -850,7 +927,7 @@ final class AppStore {
             }
             showBanner(tr(isZH, "Removed server '\(profile.name)'", "已删除服务器「\(profile.name)」"))
         } catch {
-            showBanner(error.localizedDescription, isError: true)
+            showBanner(localizedErrorText(error, zh: isZH), isError: true)
         }
     }
 
@@ -868,49 +945,92 @@ final class AppStore {
 
     // MARK: - Download Actions
 
-    func addDownloads(uris: [String], torrentFiles: [URL], options: [String: String]) async -> Bool {
+    @discardableResult
+    func addDownloads(uris: [String], torrentFiles: [URL], options: [String: String]) async -> AddDownloadsResult {
+        let cleanedURIs = uris
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
         guard let client else {
             showBanner(tr(isZH, "Not connected to aria2 server.", "未连接到 aria2 服务器。"), isError: true)
-            return false
+            return AddDownloadsResult(addedCount: 0, remainingURIs: cleanedURIs, remainingFiles: torrentFiles)
         }
 
+        // `out` applies only to single-URI HTTP/FTP downloads, not multi-file torrents/metalinks.
+        var fileOptions = options
+        fileOptions.removeValue(forKey: "out")
+        let targetServerID = selectedServerID
+
         var addedCount = 0
+        var addedGIDs: [String] = []
+        var remainingURIs = cleanedURIs
+        var remainingFiles = torrentFiles
         do {
-            for raw in uris {
-                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { continue }
-                _ = try await client.addURI([trimmed], options: options)
+            for (index, raw) in cleanedURIs.enumerated() {
+                let gid = try await client.addURI([raw], options: options)
+                addedGIDs.append(gid)
                 addedCount += 1
+                remainingURIs = Array(cleanedURIs.dropFirst(index + 1))
             }
 
-            for fileURL in torrentFiles {
+            for (index, fileURL) in torrentFiles.enumerated() {
                 let data = try Data(contentsOf: fileURL)
                 let ext = fileURL.pathExtension.lowercased()
                 if ext == "metalink" || ext == "meta4" {
-                    let gids = try await client.addMetalink(data, options: options)
+                    let gids = try await client.addMetalink(data, options: fileOptions)
+                    addedGIDs.append(contentsOf: gids)
                     addedCount += max(1, gids.count)
                 } else {
-                    _ = try await client.addTorrent(data, options: options)
+                    let gid = try await client.addTorrent(data, options: fileOptions)
+                    addedGIDs.append(gid)
                     addedCount += 1
                 }
+                remainingFiles = Array(torrentFiles.dropFirst(index + 1))
+            }
+
+            if !addedGIDs.isEmpty {
+                var session = sessions[targetServerID] ?? ServerSessionState()
+                session.recentlyAddedGIDs.formUnion(addedGIDs)
+                sessions[targetServerID] = session
             }
 
             if addedCount > 0 {
                 showBanner(tr(isZH, "Added \(addedCount) download(s)", "已添加 \(addedCount) 个下载任务"))
-                await refreshNow()
-                return true
+                await refreshServer(targetServerID)
             }
-            return false
+            return AddDownloadsResult(addedCount: addedCount, remainingURIs: remainingURIs, remainingFiles: remainingFiles)
         } catch {
-            showBanner(localizedErrorText(error, zh: isZH), isError: true)
-            return false
+            if !addedGIDs.isEmpty {
+                var session = sessions[targetServerID] ?? ServerSessionState()
+                session.recentlyAddedGIDs.formUnion(addedGIDs)
+                sessions[targetServerID] = session
+            }
+            if addedCount > 0 {
+                await refreshServer(targetServerID)
+                showBanner(
+                    tr(
+                        isZH,
+                        "Added \(addedCount), then failed: \(localizedErrorText(error, zh: false))",
+                        "已添加 \(addedCount) 项，其余失败：\(localizedErrorText(error, zh: true))"
+                    ),
+                    isError: true
+                )
+            } else {
+                showBanner(localizedErrorText(error, zh: isZH), isError: true)
+            }
+            return AddDownloadsResult(addedCount: addedCount, remainingURIs: remainingURIs, remainingFiles: remainingFiles)
         }
     }
 
-    func quickAddURL(_ raw: String) async {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        _ = await addDownloads(uris: [trimmed], torrentFiles: [], options: [:])
+    @discardableResult
+    func quickAddURL(_ raw: String) async -> AddDownloadsResult {
+        let lines = raw
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !lines.isEmpty else {
+            return AddDownloadsResult(addedCount: 0, remainingURIs: [], remainingFiles: [])
+        }
+        return await addDownloads(uris: lines, torrentFiles: [], options: [:])
     }
 
     func pauseTasks(_ target: [DownloadTask], force: Bool = false) async {
@@ -921,7 +1041,7 @@ final class AppStore {
             try await client.pause(gids: gids, force: force)
             await refreshNow()
         } catch {
-            showBanner(error.localizedDescription, isError: true)
+            showBanner(localizedErrorText(error, zh: isZH), isError: true)
         }
     }
 
@@ -933,7 +1053,7 @@ final class AppStore {
             try await client.unpause(gids: gids)
             await refreshNow()
         } catch {
-            showBanner(error.localizedDescription, isError: true)
+            showBanner(localizedErrorText(error, zh: isZH), isError: true)
         }
     }
 
@@ -942,7 +1062,7 @@ final class AppStore {
         guard !sel.isEmpty else { return }
         if sel.contains(where: { $0.status == .active || $0.status == .waiting }) {
             await pauseTasks(sel)
-        } else {
+        } else if sel.contains(where: { $0.status == .paused }) {
             await resumeTasks(sel)
         }
     }
@@ -956,18 +1076,22 @@ final class AppStore {
             }
             await refreshNow()
         } catch {
-            showBanner(error.localizedDescription, isError: true)
+            showBanner(localizedErrorText(error, zh: isZH), isError: true)
         }
     }
 
     func retryTask(_ task: DownloadTask) async {
         guard let client else { return }
+        let targetServerID = selectedServerID
         do {
-            _ = try await client.retry(task: task, removeOriginal: true)
+            let newGID = try await client.retry(task: task, removeOriginal: true)
+            var session = sessions[targetServerID] ?? ServerSessionState()
+            session.recentlyAddedGIDs.insert(newGID)
+            sessions[targetServerID] = session
             showBanner(tr(isZH, "Retrying '\(task.displayName)'", "正在重试「\(task.displayName)」"))
-            await refreshNow()
+            await refreshServer(targetServerID)
         } catch {
-            showBanner(error.localizedDescription, isError: true)
+            showBanner(localizedErrorText(error, zh: isZH), isError: true)
         }
     }
 
@@ -978,7 +1102,7 @@ final class AppStore {
             showBanner(tr(isZH, "Paused all downloads", "已暂停全部下载"))
             await refreshNow()
         } catch {
-            showBanner(error.localizedDescription, isError: true)
+            showBanner(localizedErrorText(error, zh: isZH), isError: true)
         }
     }
 
@@ -989,7 +1113,7 @@ final class AppStore {
             showBanner(tr(isZH, "Resumed all downloads", "已恢复全部下载"))
             await refreshNow()
         } catch {
-            showBanner(error.localizedDescription, isError: true)
+            showBanner(localizedErrorText(error, zh: isZH), isError: true)
         }
     }
 
@@ -1000,12 +1124,14 @@ final class AppStore {
             showBanner(tr(isZH, "Cleared completed/stopped records", "已清理已完成与已停止记录"))
             await refreshNow()
         } catch {
-            showBanner(error.localizedDescription, isError: true)
+            showBanner(localizedErrorText(error, zh: isZH), isError: true)
         }
     }
 
     func clearAllFailed(deleteFiles: Bool) async {
         guard let client, !isClearingFailed else { return }
+        let targetServerID = selectedServerID
+        let targetProfile = selectedProfile
         let targets = failedTasks
         guard !targets.isEmpty else { return }
 
@@ -1015,20 +1141,21 @@ final class AppStore {
         do {
             let clearedCount = try await client.clearFailedResults(from: targets)
             let clearedGIDs = Set(targets.map(\.gid))
-            selectedTaskIDs.subtract(clearedGIDs)
-            tasks.removeAll { clearedGIDs.contains($0.gid) }
-            filterCounts = Self.computeFilterCounts(for: tasks)
-            recomputeDisplayedTasks()
-            if var currentSession = sessions[selectedServerID] {
-                currentSession.tasks = tasks
-                currentSession.filterCounts = filterCounts
-                sessions[selectedServerID] = currentSession
+            if var targetSession = sessions[targetServerID] {
+                targetSession.tasks.removeAll { clearedGIDs.contains($0.gid) }
+                targetSession.filterCounts = Self.computeFilterCounts(for: targetSession.tasks)
+                sessions[targetServerID] = targetSession
+            }
+            if selectedServerID == targetServerID {
+                selectedTaskIDs.subtract(clearedGIDs)
+                tasks.removeAll { clearedGIDs.contains($0.gid) }
+                filterCounts = Self.computeFilterCounts(for: tasks)
+                recomputeDisplayedTasks()
             }
 
             if deleteFiles {
-                let profile = selectedProfile
                 let report = await Task.detached(priority: .userInitiated) {
-                    LocalFileCleaner.deleteFiles(for: targets, profile: profile, preferTrash: true)
+                    LocalFileCleaner.deleteFiles(for: targets, profile: targetProfile, preferTrash: true)
                 }.value
 
                 let totalDeleted = report.deletedFileCount + report.deletedControlFileCount
@@ -1062,9 +1189,9 @@ final class AppStore {
                 showBanner(tr(isZH, "Cleared \(clearedCount) failed download(s)", "已清空 \(clearedCount) 个失败任务"))
             }
 
-            await refreshNow()
+            await refreshServer(targetServerID)
         } catch {
-            showBanner(error.localizedDescription, isError: true)
+            showBanner(localizedErrorText(error, zh: isZH), isError: true)
         }
     }
 
@@ -1072,40 +1199,77 @@ final class AppStore {
 
     func refreshInspectorIfNeeded(for task: DownloadTask, force: Bool) async {
         guard let client else { return }
-        if !force && inspectedTaskGID == task.gid && !inspectedFiles.isEmpty {
+        let targetServerID = selectedServerID
+        let targetGID = task.gid
+
+        if !force && inspectedTaskGID == targetGID && !inspectedFiles.isEmpty {
+            // Keep per-file progress synchronized with live snapshot updates
+            if !task.files.isEmpty && inspectedFiles != task.files {
+                inspectedFiles = task.files
+            }
             // Still refresh live peers for active torrents
             if task.isBitTorrent && task.status == .active {
-                if let peers = try? await client.getPeers(gid: task.gid) {
+                if let peers = try? await client.getPeers(gid: targetGID),
+                   selectedServerID == targetServerID,
+                   inspectedTaskGID == targetGID {
                     inspectedPeers = peers
                 }
             }
             return
         }
 
-        inspectedTaskGID = task.gid
+        inspectorLoadGeneration += 1
+        let gen = inspectorLoadGeneration
+        if inspectedTaskGID != targetGID {
+            inspectedTaskGID = targetGID
+            inspectedFiles = task.files
+            inspectedOptions = [:]
+            inspectedPeers = []
+        }
         isLoadingInspector = true
-        defer { isLoadingInspector = false }
+        defer {
+            if inspectorLoadGeneration == gen {
+                isLoadingInspector = false
+            }
+        }
 
-        async let filesReq = try? client.getFiles(gid: task.gid)
-        async let optsReq = try? client.getOption(gid: task.gid)
-        async let peersReq: [PeerInfo]? = task.isBitTorrent ? (try? await client.getPeers(gid: task.gid)) : []
+        async let filesReq = try? client.getFiles(gid: targetGID)
+        async let optsReq = try? client.getOption(gid: targetGID)
+        async let peersReq: [PeerInfo]? = task.isBitTorrent ? (try? await client.getPeers(gid: targetGID)) : []
 
-        inspectedFiles = await filesReq ?? task.files
-        inspectedOptions = await optsReq ?? [:]
-        inspectedPeers = await peersReq ?? []
+        let fetchedFiles = await filesReq
+        let fetchedOpts = await optsReq
+        let fetchedPeers = await peersReq
+
+        guard inspectorLoadGeneration == gen,
+              selectedServerID == targetServerID,
+              inspectedTaskGID == targetGID else {
+            return
+        }
+
+        inspectedFiles = fetchedFiles ?? task.files
+        inspectedOptions = fetchedOpts ?? [:]
+        inspectedPeers = fetchedPeers ?? []
     }
 
-    func applyFileSelection(gid: String, selectedIndices: [Int]) async {
-        guard let client, !selectedIndices.isEmpty else { return }
+    @discardableResult
+    func applyFileSelection(gid: String, selectedIndices: [Int]) async -> Bool {
+        guard let client, !selectedIndices.isEmpty else { return false }
+        let targetServerID = selectedServerID
         let csv = selectedIndices.sorted().map(String.init).joined(separator: ",")
         do {
             try await client.changeOption(gid: gid, options: ["select-file": csv])
             showBanner(tr(isZH, "Updated selected files", "已更新选中文件"))
-            if let task = tasks.first(where: { $0.gid == gid }) {
+            if selectedServerID == targetServerID,
+               inspectedTaskGID == gid,
+               let task = primarySelectedTask,
+               task.gid == gid {
                 await refreshInspectorIfNeeded(for: task, force: true)
             }
+            return true
         } catch {
-            showBanner(error.localizedDescription, isError: true)
+            showBanner(localizedErrorText(error, zh: isZH), isError: true)
+            return false
         }
     }
 
@@ -1193,36 +1357,71 @@ final class AppStore {
 
     func updateTaskOption(gid: String, key: String, value: String) async {
         guard let client else { return }
+        let targetServerID = selectedServerID
         do {
             try await client.changeOption(gid: gid, options: [key: value])
-            inspectedOptions[key] = value
+            if selectedServerID == targetServerID && inspectedTaskGID == gid {
+                inspectedOptions[key] = value
+            }
             showBanner(tr(isZH, "Updated \(key)", "已更新 \(key)"))
         } catch {
-            showBanner(error.localizedDescription, isError: true)
+            showBanner(localizedErrorText(error, zh: isZH), isError: true)
         }
     }
 
-    func loadGlobalOptions() async {
-        guard let client else { return }
+    @discardableResult
+    func loadGlobalOptions() async -> Bool {
+        guard let client else {
+            globalOptionsLoadGeneration += 1
+            isLoadingGlobalOptions = false
+            return false
+        }
+        let targetServerID = selectedServerID
+        globalOptionsLoadGeneration += 1
+        let gen = globalOptionsLoadGeneration
         isLoadingGlobalOptions = true
-        defer { isLoadingGlobalOptions = false }
+        defer {
+            if globalOptionsLoadGeneration == gen {
+                isLoadingGlobalOptions = false
+            }
+        }
         do {
-            globalOptions = try await client.getGlobalOption()
+            let loaded = try await client.getGlobalOption()
+            guard globalOptionsLoadGeneration == gen, selectedServerID == targetServerID else {
+                return false
+            }
+            globalOptions = loaded
+            return true
         } catch {
-            showBanner(error.localizedDescription, isError: true)
+            guard globalOptionsLoadGeneration == gen, selectedServerID == targetServerID else {
+                return false
+            }
+            showBanner(localizedErrorText(error, zh: isZH), isError: true)
+            return false
         }
     }
 
-    func saveGlobalOptions(_ changes: [String: String]) async {
-        guard let client, !changes.isEmpty else { return }
+    @discardableResult
+    func saveGlobalOptions(_ changes: [String: String]) async -> Bool {
+        guard let client, !changes.isEmpty else { return false }
+        let targetServerID = selectedServerID
+        // Invalidate any earlier in-flight loadGlobalOptions (and clear its spinner) so an older read cannot overwrite this save.
+        globalOptionsLoadGeneration += 1
+        isLoadingGlobalOptions = false
         do {
             try await client.changeGlobalOption(changes)
-            for (k, v) in changes {
-                globalOptions[k] = v
+            if selectedServerID == targetServerID {
+                globalOptionsLoadGeneration += 1
+                isLoadingGlobalOptions = false
+                for (k, v) in changes {
+                    globalOptions[k] = v
+                }
             }
             showBanner(tr(isZH, "Applied aria2 global options", "已应用 aria2 全局选项"))
+            return true
         } catch {
-            showBanner(error.localizedDescription, isError: true)
+            showBanner(localizedErrorText(error, zh: isZH), isError: true)
+            return false
         }
     }
 
@@ -1230,12 +1429,7 @@ final class AppStore {
 
     func localURL(for task: DownloadTask) -> URL? {
         guard let remotePath = task.primaryPath else { return nil }
-        return ByteFormatting.mapToLocalURL(
-            remoteFilePath: remotePath,
-            remoteBaseDir: task.dir.isEmpty ? selectedProfile.defaultDownloadDir : task.dir,
-            localMountPath: selectedProfile.localMountPath,
-            isLoopback: selectedProfile.isLoopback
-        )
+        return selectedProfile.localFileURL(forRemotePath: remotePath, taskDir: task.dir)
     }
 
     func revealInFinder(_ task: DownloadTask) {
@@ -1321,7 +1515,8 @@ final class AppStore {
         localDaemonStatus = await localDaemon.status(customPath: customAria2cPath)
     }
 
-    func startLocalDaemon(silentIfMissing: Bool = false) async {
+    @discardableResult
+    func startLocalDaemon(silentIfMissing: Bool = false, reconnect: Bool = true) async -> Bool {
         let localProfile = profiles.first(where: \.isLocalManaged) ?? ServerProfile.defaultLocal()
         let secrets = repository.resolve(localProfile).secrets
         let port = (try? RPCURLBuilder.build(from: localProfile.rpcURLString).httpURL.port) ?? 6800
@@ -1334,15 +1529,17 @@ final class AppStore {
             )
             await refreshLocalDaemonStatus()
             showBanner(tr(isZH, "Started local aria2c daemon", "已启动本地 aria2c 服务"))
-            if profiles.contains(where: { $0.id == localProfile.id }) {
+            if reconnect && profiles.contains(where: { $0.id == localProfile.id }) {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 connectInBackground(to: localProfile.id)
             }
+            return true
         } catch {
             await refreshLocalDaemonStatus()
             if !silentIfMissing {
-                showBanner(error.localizedDescription, isError: true)
+                showBanner(localizedErrorText(error, zh: isZH), isError: true)
             }
+            return false
         }
     }
 

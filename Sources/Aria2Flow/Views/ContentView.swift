@@ -135,16 +135,15 @@ struct ContentView: View {
                 store.showAddDownloadSheet = true
             }
 
-            let willResume = !store.selectedTasks.isEmpty
-                && !store.selectedTasks.contains(where: { $0.status == .active || $0.status == .waiting })
+            let willResume = store.canResumeSelected && !store.canPauseSelected
             QuietIconButton(
                 systemImage: willResume ? "play" : "pause",
                 helpText: tr(store.isZH, "Pause / Resume Selected (⌘P)", "暂停 / 继续选中项 (⌘P)")
             ) {
                 Task { await store.togglePauseSelected() }
             }
-            .disabled(store.selectedTasks.isEmpty)
-            .opacity(store.selectedTasks.isEmpty ? 0.35 : 1.0)
+            .disabled(!store.canTogglePauseSelected)
+            .opacity(store.canTogglePauseSelected ? 1.0 : 0.35)
 
             QuietIconButton(
                 systemImage: "trash",
@@ -370,8 +369,10 @@ private struct StatusBarView: View {
             )
             Text(connectionLabel)
                 .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(isConnectionError ? FlowPalette.danger : .secondary)
                 .lineLimit(1)
+                .truncationMode(.tail)
+                .help(connectionHelpText)
 
             Spacer()
 
@@ -393,6 +394,18 @@ private struct StatusBarView: View {
         }
     }
 
+    private var isConnectionError: Bool {
+        if case .error = store.connectionState { return true }
+        return false
+    }
+
+    private var connectionHelpText: String {
+        if case .error(let message) = store.connectionState {
+            return message
+        }
+        return connectionLabel
+    }
+
     private var connectionLabel: String {
         switch store.connectionState {
         case .connected(let transport, let version):
@@ -400,8 +413,8 @@ private struct StatusBarView: View {
             return "\(store.selectedProfile.name) · \(transport.rawValue)\(verPart)"
         case .connecting:
             return "\(store.selectedProfile.name) · \(tr(store.isZH, "Connecting…", "连接中…"))"
-        case .error:
-            return "\(store.selectedProfile.name) · \(tr(store.isZH, "Disconnected", "未连接"))"
+        case .error(let message):
+            return "\(store.selectedProfile.name) · \(message)"
         case .disconnected:
             return tr(store.isZH, "Disconnected", "未连接")
         }

@@ -1,3 +1,4 @@
+import Aria2Core
 import Foundation
 import UniformTypeIdentifiers
 
@@ -55,6 +56,8 @@ enum DropPayloadLoader {
                         collector.append(url)
                     } else if let url = item as? URL {
                         collector.append(url)
+                    } else if let str = item as? String, let url = Self.parseDroppedURL(str) {
+                        collector.append(url)
                     }
                 }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
@@ -75,16 +78,7 @@ enum DropPayloadLoader {
                         .components(separatedBy: .newlines)
                         .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                         .filter { !$0.isEmpty }
-                        .compactMap { raw -> URL? in
-                            if let direct = URL(string: raw), direct.scheme != nil {
-                                return direct
-                            }
-                            if let encoded = raw.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed),
-                               let url = URL(string: encoded), url.scheme != nil {
-                                return url
-                            }
-                            return nil
-                        }
+                        .compactMap(Self.parseDroppedURL)
                     collector.append(contentsOf: parsed)
                 }
             }
@@ -100,5 +94,19 @@ enum DropPayloadLoader {
             }
         }
         return matched
+    }
+
+    private static func parseDroppedURL(_ raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let direct = URL(string: trimmed), direct.scheme != nil {
+            return direct
+        }
+        // Escape only non-ASCII / spaces without double-encoding existing `%XX` escapes
+        let escaped = RPCURLBuilder.escapeNonASCII(trimmed)
+        if let url = URL(string: escaped), url.scheme != nil {
+            return url
+        }
+        return nil
     }
 }

@@ -135,6 +135,8 @@ public enum ByteFormatting {
     }
 
     /// Maps a remote server file path to a local macOS path when `localMountPath` is configured (or when local).
+    /// Supports remote root `/` mapping while rejecting aria2 `[METADATA]` pseudo-paths, unmapped directories
+    /// outside `remoteBaseDir`, lexical `..` traversal, and intermediate symlinks escaping `localMountPath`.
     public static func mapToLocalURL(
         remoteFilePath: String,
         remoteBaseDir: String,
@@ -142,23 +144,61 @@ public enum ByteFormatting {
         isLoopback: Bool
     ) -> URL? {
         let cleanFile = remoteFilePath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanFile.isEmpty else { return nil }
+        guard !cleanFile.isEmpty, !cleanFile.hasPrefix("[METADATA]") else { return nil }
 
         let cleanMount = localMountPath.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleanMount.isEmpty {
-            let base = remoteBaseDir.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let trimmedBase = remoteBaseDir.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedBase.isEmpty else { return nil }
+
+            let base = trimmedBase.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             let normFile = cleanFile.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             let relative: String
-            if !base.isEmpty && normFile.hasPrefix(base + "/") {
-                relative = String(normFile.dropFirst(base.count + 1))
+            if base.isEmpty {
+                // Explicitly configured remote root "/"
+                guard trimmedBase.hasPrefix("/"), cleanFile.hasPrefix("/"), !normFile.isEmpty else {
+                    return nil
+                }
+                relative = normFile
             } else {
-                relative = (cleanFile as NSString).lastPathComponent
+                guard normFile.hasPrefix(base + "/") else {
+                    return nil
+                }
+                relative = String(normFile.dropFirst(base.count + 1))
             }
-            return URL(fileURLWithPath: cleanMount).appendingPathComponent(relative)
+            guard !relative.isEmpty else { return nil }
+
+            let mountURL = URL(fileURLWithPath: cleanMount).standardizedFileURL
+            let candidate = mountURL.appendingPathComponent(relative).standardizedFileURL
+            let mountPrefix = mountURL.path.hasSuffix("/") ? mountURL.path : mountURL.path + "/"
+            guard candidate.path.hasPrefix(mountPrefix) else {
+                return nil
+            }
+
+            // When the mount exists on disk, resolve intermediate symlinks in the parent directory
+            // so a symlink inside the mount cannot escape to an external filesystem path.
+            let fm = FileManager.default
+            if fm.fileExists(atPath: mountURL.path) {
+                let realMount = mountURL.resolvingSymlinksInPath().standardizedFileURL
+                let realMountPrefix = realMount.path.hasSuffix("/") ? realMount.path : realMount.path + "/"
+                let realParent = candidate.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+                let parentContained = (realParent.path == realMount.path) || realParent.path.hasPrefix(realMountPrefix)
+                guard parentContained else {
+                    return nil
+                }
+                if fm.fileExists(atPath: candidate.path) {
+                    let realTarget = candidate.resolvingSymlinksInPath().standardizedFileURL
+                    guard realTarget.path.hasPrefix(realMountPrefix) else {
+                        return nil
+                    }
+                }
+            }
+            return candidate
         }
 
         if isLoopback {
-            return URL(fileURLWithPath: cleanFile)
+            guard cleanFile.hasPrefix("/") else { return nil }
+            return URL(fileURLWithPath: cleanFile).standardizedFileURL
         }
         return nil
     }

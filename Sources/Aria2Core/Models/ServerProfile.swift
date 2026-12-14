@@ -136,6 +136,19 @@ public struct ServerProfile: Codable, Sendable, Hashable, Identifiable {
         return host == "localhost" || host == "127.0.0.1" || host == "::1"
     }
 
+    /// Maps a remote aria2 file path to a local macOS URL using `defaultDownloadDir` as the mount root
+    /// (preserving per-task subdirectories), falling back to `taskDir` only when `defaultDownloadDir` is empty.
+    public func localFileURL(forRemotePath remotePath: String, taskDir: String) -> URL? {
+        let trimmedDefault = defaultDownloadDir.trimmingCharacters(in: .whitespacesAndNewlines)
+        let remoteBaseDir = trimmedDefault.isEmpty ? taskDir : trimmedDefault
+        return ByteFormatting.mapToLocalURL(
+            remoteFilePath: remotePath,
+            remoteBaseDir: remoteBaseDir,
+            localMountPath: localMountPath,
+            isLoopback: isLoopback
+        )
+    }
+
     public static func defaultLocal() -> ServerProfile {
         let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first?.path
             ?? (NSHomeDirectory() + "/Downloads")

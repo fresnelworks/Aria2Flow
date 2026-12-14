@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Security
 
@@ -50,7 +51,7 @@ public final class KeychainSecretStore: SecretStore, Sendable {
 
     public func saveSecrets(_ secrets: ServerSecrets, for serverID: UUID) throws {
         if secrets.isEmpty {
-            try? deleteSecrets(for: serverID)
+            try deleteSecrets(for: serverID)
             return
         }
 
@@ -142,37 +143,46 @@ public final class FileSecretStore: SecretStore, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
 
-        var all = readAllLocked()
+        var all = try readAllLocked()
         if secrets.isEmpty {
-            all.removeValue(forKey: serverID.uuidString)
-        } else {
-            all[serverID.uuidString] = secrets
+            if all.removeValue(forKey: serverID.uuidString) != nil {
+                try writeAllLocked(all)
+            }
+            return
         }
+        all[serverID.uuidString] = secrets
         try writeAllLocked(all)
     }
 
     public func loadSecrets(for serverID: UUID) throws -> ServerSecrets {
         lock.lock()
         defer { lock.unlock() }
-        return readAllLocked()[serverID.uuidString] ?? ServerSecrets()
+        return try readAllLocked()[serverID.uuidString] ?? ServerSecrets()
     }
 
     public func deleteSecrets(for serverID: UUID) throws {
         lock.lock()
         defer { lock.unlock() }
 
-        var all = readAllLocked()
+        var all = try readAllLocked()
         if all.removeValue(forKey: serverID.uuidString) != nil {
             try writeAllLocked(all)
         }
     }
 
-    private func readAllLocked() -> [String: ServerSecrets] {
-        guard let data = try? Data(contentsOf: fileURL),
-              let decoded = try? JSONDecoder().decode([String: ServerSecrets].self, from: data) else {
+    private func readAllLocked() throws -> [String: ServerSecrets] {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
             return [:]
         }
-        return decoded
+        do {
+            let data = try Data(contentsOf: fileURL)
+            if data.isEmpty {
+                return [:]
+            }
+            return try JSONDecoder().decode([String: ServerSecrets].self, from: data)
+        } catch {
+            throw Aria2Error.secretStoreError("Failed to read credentials file: \(error.localizedDescription)")
+        }
     }
 
     private func writeAllLocked(_ map: [String: ServerSecrets]) throws {
@@ -183,8 +193,53 @@ public final class FileSecretStore: SecretStore, @unchecked Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(map)
-        try data.write(to: fileURL, options: .atomic)
-        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+
+        // Create temporary sibling with 0600 permissions atomically before writing any credential bytes,
+        // then rename over the target path so secrets are never world-readable even briefly.
+        let tmpURL = dir.appendingPathComponent(".credentials.\(UUID().uuidString).tmp")
+        let fd = Darwin.open(tmpURL.path, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR)
+        guard fd >= 0 else {
+            throw Aria2Error.secretStoreError("Failed to create secure credentials file (errno \(errno)).")
+        }
+
+        var closed = false
+        defer {
+            if !closed {
+                _ = Darwin.close(fd)
+            }
+        }
+
+        try data.withUnsafeBytes { rawBuffer in
+            guard let base = rawBuffer.baseAddress else { return }
+            var totalWritten = 0
+            while totalWritten < rawBuffer.count {
+                let written = Darwin.write(fd, base.advanced(by: totalWritten), rawBuffer.count - totalWritten)
+                if written < 0 {
+                    if errno == EINTR { continue }
+                    let err = errno
+                    _ = Darwin.close(fd)
+                    closed = true
+                    _ = Darwin.unlink(tmpURL.path)
+                    throw Aria2Error.secretStoreError("Failed to write credentials file (errno \(err)).")
+                }
+                totalWritten += written
+            }
+        }
+
+        _ = Darwin.fsync(fd)
+        let closeResult = Darwin.close(fd)
+        closed = true
+        guard closeResult == 0 else {
+            let err = errno
+            _ = Darwin.unlink(tmpURL.path)
+            throw Aria2Error.secretStoreError("Failed to close credentials file (errno \(err)).")
+        }
+
+        guard Darwin.rename(tmpURL.path, fileURL.path) == 0 else {
+            let err = errno
+            _ = Darwin.unlink(tmpURL.path)
+            throw Aria2Error.secretStoreError("Failed to commit credentials file (errno \(err)).")
+        }
     }
 }
 
@@ -303,6 +358,12 @@ public final class ProfileRepository: Sendable {
         return ResolvedServerConfig(profile: profile, secrets: secrets)
     }
 
+    /// Loads profile secrets strictly, propagating credential-store errors instead of substituting empty secrets.
+    public func resolveStrict(_ profile: ServerProfile) throws -> ResolvedServerConfig {
+        let secrets = try secretStore.loadSecrets(for: profile.id)
+        return ResolvedServerConfig(profile: profile, secrets: secrets)
+    }
+
     public func save(_ profile: ServerProfile, secrets: ServerSecrets, in existing: [ServerProfile]) throws -> [ServerProfile] {
         var updated = existing
         if let idx = updated.firstIndex(where: { $0.id == profile.id }) {
@@ -310,8 +371,22 @@ public final class ProfileRepository: Sendable {
         } else {
             updated.append(profile)
         }
-        try saveProfiles(updated)
+        // Snapshot existing credentials strictly before mutating so a failed servers.json write
+        // can reliably roll back and never leave new credentials paired with an old endpoint.
+        let previousSecrets = try secretStore.loadSecrets(for: profile.id)
         try secretStore.saveSecrets(secrets, for: profile.id)
+        do {
+            try saveProfiles(updated)
+        } catch let profileError {
+            do {
+                try secretStore.saveSecrets(previousSecrets, for: profile.id)
+            } catch let rollbackError {
+                throw Aria2Error.secretStoreError(
+                    "Failed to save profiles (\(profileError.localizedDescription)) and failed to roll back credentials (\(rollbackError.localizedDescription))."
+                )
+            }
+            throw profileError
+        }
         return updated
     }
 

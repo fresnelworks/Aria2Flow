@@ -86,9 +86,54 @@ public actor Aria2Client {
         )
     }
 
+    /// Builds ordered probe URL candidates for `autoDetect` (internal for unit testing).
+    /// When `hasCredentials` is true on a schemeless non-loopback address, plaintext `http://`
+    /// is never probed automatically so credentials are not leaked without an explicit `http://` URL.
+    static func autoDetectCandidates(for rawAddress: String, hasCredentials: Bool = false) -> [String] {
+        let trimmed = rawAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+
+        if let parsed = RPCURLBuilder.parseSmartInput(trimmed) {
+            if parsed.hadExplicitScheme {
+                return [parsed.cleanRPCURL]
+            }
+            let effectiveHasCreds = hasCredentials
+                || parsed.extractedRPCSecret != nil
+                || parsed.extractedBasicUsername != nil
+            let hostLower = parsed.suggestedName.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            let isLoopbackHost = hostLower == "localhost" || hostLower == "127.0.0.1" || hostLower == "::1"
+
+            // Schemeless address (e.g. `192.168.1.50/jsonrpc`, `[::1]/rpc`):
+            // use URLComponents so `:6800` is placed on the port rather than appended to the path.
+            guard let httpsComps = URLComponents(string: "https://" + parsed.cleanAddress) else {
+                if effectiveHasCreds && !isLoopbackHost {
+                    return ["https://" + parsed.cleanAddress]
+                }
+                return ["https://" + parsed.cleanAddress, "http://" + parsed.cleanAddress]
+            }
+            let httpsStr = httpsComps.url?.absoluteString ?? ("https://" + parsed.cleanAddress)
+            if effectiveHasCreds && !isLoopbackHost {
+                return [httpsStr]
+            }
+            var httpComps = httpsComps
+            httpComps.scheme = "http"
+            if httpComps.port == nil {
+                httpComps.port = 6800
+            }
+            let httpStr = httpComps.url?.absoluteString ?? ("http://" + parsed.cleanAddress)
+            return [httpsStr, httpStr]
+        }
+
+        if trimmed.contains("://") {
+            return [trimmed]
+        }
+        return hasCredentials ? ["https://" + trimmed] : ["https://" + trimmed, "http://" + trimmed]
+    }
+
     /// Probes a user-entered address automatically:
     /// - If a scheme (`https://`, `wss://`, `http://`, `ws://`) is given, probes via Auto (WSS → HTTPS / WS → HTTP).
-    /// - If no scheme is given (e.g. `aria2.example.com` or `192.168.1.50:6800`), tries HTTPS first, then HTTP.
+    /// - If no scheme is given, tries HTTPS first; plaintext HTTP is only tried for unauthenticated or loopback hosts
+    ///   and never after a TLS certificate error.
     public static func autoDetect(
         rawAddress: String,
         baseProfile: ServerProfile,
@@ -103,35 +148,24 @@ public actor Aria2Client {
         // Extract embedded `token:<secret>@` or `user:pass@` if caller passed a raw tokenized URL directly
         var effectiveProfile = baseProfile
         var effectiveSecrets = secrets
-        var effectiveAddress = trimmed
         if let parsed = RPCURLBuilder.parseSmartInput(trimmed) {
             if let extractedSecret = parsed.extractedRPCSecret, effectiveSecrets.rpcSecret.isEmpty {
                 effectiveSecrets.rpcSecret = extractedSecret
-                effectiveAddress = parsed.cleanRPCURL
             } else if let user = parsed.extractedBasicUsername, effectiveProfile.proxyAuthKind == .none {
                 effectiveProfile.proxyAuthKind = .basic
                 effectiveProfile.proxyUsername = user
                 if let pass = parsed.extractedBasicPassword {
                     effectiveSecrets.proxyPasswordOrToken = pass
                 }
-                effectiveAddress = parsed.cleanRPCURL
             }
         }
 
-        let candidates: [String]
-        if effectiveAddress.contains("://") {
-            candidates = [effectiveAddress]
-        } else {
-            let hasExplicitPort = effectiveAddress.split(separator: "/").first?.contains(":") == true
-            if hasExplicitPort {
-                candidates = ["https://" + effectiveAddress, "http://" + effectiveAddress]
-            } else {
-                candidates = ["https://" + effectiveAddress, "http://" + effectiveAddress + ":6800"]
-            }
-        }
+        let hasCredentials = !effectiveSecrets.isEmpty || effectiveProfile.proxyAuthKind != .none
+        let candidates = autoDetectCandidates(for: trimmed, hasCredentials: hasCredentials)
 
         var lastError: Error = Aria2Error.invalidURL(trimmed)
         for urlCandidate in candidates {
+            try Task.checkCancellation()
             var probeProfile = effectiveProfile
             probeProfile.rpcURLString = urlCandidate
             probeProfile.transport = .auto
@@ -139,17 +173,26 @@ public actor Aria2Client {
                 config: ResolvedServerConfig(profile: probeProfile, secrets: effectiveSecrets),
                 sessionConfiguration: sessionConfiguration
             )
-            defer {
-                Task { await client.close() }
-            }
             do {
-                return try await client.testConnection()
+                let diag = try await client.testConnection()
+                await client.close()
+                return diag
+            } catch is CancellationError {
+                await client.close()
+                throw CancellationError()
             } catch let err as Aria2Error {
-                // Stop immediately if server actually answered with auth or RPC error
-                if case .unauthorizedSecret = err { throw err }
-                if case .httpError(let code, _) = err, code == 401 || code == 403 { throw err }
-                lastError = err
+                await client.close()
+                // Never downgrade to plaintext HTTP after a TLS failure or an authoritative auth rejection.
+                switch err {
+                case .tlsError, .unauthorizedSecret:
+                    throw err
+                case .httpError(let code, _) where code == 401 || code == 403:
+                    throw err
+                default:
+                    lastError = err
+                }
             } catch {
+                await client.close()
                 lastError = error
             }
         }
@@ -328,13 +371,27 @@ public actor Aria2Client {
 
     // MARK: - Task Lifecycle Control
 
+    private static func validateMulticallResult(_ result: JSONValue) throws {
+        guard let entries = result.arrayValue else { return }
+        for entry in entries {
+            if let errObj = entry.objectValue, let code = errObj["code"]?.intValue {
+                let msg = errObj["message"]?.stringValue ?? "RPC error"
+                if code == 1 && msg.lowercased().contains("unauthorized") {
+                    throw Aria2Error.unauthorizedSecret
+                }
+                throw Aria2Error.rpcError(code: code, message: msg)
+            }
+        }
+    }
+
     public func pause(gids: [String], force: Bool = false) async throws {
         guard !gids.isEmpty else { return }
         let method = force ? "aria2.forcePause" : "aria2.pause"
         let calls: [JSONValue] = gids.map { gid in
             .object(["methodName": .string(method), "params": .array([.string(gid)])])
         }
-        _ = try await transport.send(method: "system.multicall", params: [.array(calls)])
+        let result = try await transport.send(method: "system.multicall", params: [.array(calls)])
+        try Self.validateMulticallResult(result)
     }
 
     public func unpause(gids: [String]) async throws {
@@ -342,7 +399,8 @@ public actor Aria2Client {
         let calls: [JSONValue] = gids.map { gid in
             .object(["methodName": .string("aria2.unpause"), "params": .array([.string(gid)])])
         }
-        _ = try await transport.send(method: "system.multicall", params: [.array(calls)])
+        let result = try await transport.send(method: "system.multicall", params: [.array(calls)])
+        try Self.validateMulticallResult(result)
     }
 
     public func pauseAll(force: Bool = false) async throws {
@@ -363,14 +421,16 @@ public actor Aria2Client {
             let calls: [JSONValue] = activeOrWaiting.map { task in
                 .object(["methodName": .string(method), "params": .array([.string(task.gid)])])
             }
-            _ = try await transport.send(method: "system.multicall", params: [.array(calls)])
+            let result = try await transport.send(method: "system.multicall", params: [.array(calls)])
+            try Self.validateMulticallResult(result)
         }
 
         if !stopped.isEmpty {
             let calls: [JSONValue] = stopped.map { task in
                 .object(["methodName": .string("aria2.removeDownloadResult"), "params": .array([.string(task.gid)])])
             }
-            _ = try await transport.send(method: "system.multicall", params: [.array(calls)])
+            let result = try await transport.send(method: "system.multicall", params: [.array(calls)])
+            try Self.validateMulticallResult(result)
         }
     }
 
@@ -385,7 +445,8 @@ public actor Aria2Client {
             let calls: [JSONValue] = batch.map { gid in
                 .object(["methodName": .string("aria2.removeDownloadResult"), "params": .array([.string(gid)])])
             }
-            _ = try await transport.send(method: "system.multicall", params: [.array(calls)])
+            let result = try await transport.send(method: "system.multicall", params: [.array(calls)])
+            try Self.validateMulticallResult(result)
             offset = end
         }
     }
@@ -461,11 +522,8 @@ public actor Aria2Client {
 
     @discardableResult
     public func changePosition(gid: String, pos: Int, how: String = "POS_CUR") async throws -> Int {
-        let result = try await transport.send(
-            method: "aria2.changePosition",
-            params: [.string(gid), .int(Int64(pos)), .string(how)]
-        )
-        return result.intValue ?? 0
+        let howEnum = QueuePositionHow(rawValue: how) ?? .current
+        return try await changePosition(gid: gid, pos: pos, how: howEnum)
     }
 
     // MARK: - Task Inspection & Options

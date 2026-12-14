@@ -18,6 +18,7 @@ final class Aria2FlowAppDelegate: NSObject, NSApplicationDelegate {
     weak var mainWindow: NSWindow?
     private var isTerminating = false
     private var hasHandledInitialLaunchHide = false
+    private var pendingExternalURLs: [URL] = []
 
     var hasVisibleMainWindow: Bool {
         guard let window = mainWindow else { return false }
@@ -104,8 +105,20 @@ final class Aria2FlowAppDelegate: NSObject, NSApplicationDelegate {
 
     func application(_ application: NSApplication, open urls: [URL]) {
         guard !urls.isEmpty else { return }
+        if let handler = onOpenExternalURLs {
+            showMainWindow()
+            handler(urls)
+        } else {
+            pendingExternalURLs.append(contentsOf: urls)
+        }
+    }
+
+    func flushPendingExternalURLsIfNeeded() {
+        guard !pendingExternalURLs.isEmpty, let handler = onOpenExternalURLs else { return }
+        let urls = pendingExternalURLs
+        pendingExternalURLs.removeAll()
         showMainWindow()
-        onOpenExternalURLs?(urls)
+        handler(urls)
     }
 
     @objc private func handleWindowDidBecomeKey(_ notification: Notification) {
@@ -132,21 +145,20 @@ final class Aria2FlowAppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.isTerminating else { return }
 
-            let hasVisibleStandardWindow = NSApp.windows.contains { window in
+            let hasOpenStandardWindow = NSApp.windows.contains { window in
                 window !== closingWindow
-                    && window.isVisible
-                    && !window.isMiniaturized
+                    && (window.isVisible || window.isMiniaturized)
                     && self.isStandardAppWindow(window)
             }
 
             if !keepInMenuBar {
-                if isClosingMainWindow || !hasVisibleStandardWindow {
+                if isClosingMainWindow || !hasOpenStandardWindow {
                     NSApp.terminate(nil)
                 }
                 return
             }
 
-            if !hasVisibleStandardWindow {
+            if !hasOpenStandardWindow {
                 if NSApp.activationPolicy() != .accessory {
                     NSApp.setActivationPolicy(.accessory)
                 }
@@ -245,7 +257,7 @@ struct Aria2FlowApp: App {
                     Task { await store.togglePauseSelected() }
                 }
                 .keyboardShortcut("p", modifiers: .command)
-                .disabled(store.selectedTasks.isEmpty)
+                .disabled(!store.canTogglePauseSelected)
 
                 Button(tr(store.isZH, "Remove Selected", "移除选中项")) {
                     Task { await store.removeTasks(store.selectedTasks, force: false) }
@@ -374,6 +386,7 @@ struct Aria2FlowApp: App {
             store.keepRunningInMenuBar
         }
         appDelegate.onWillTerminate = { [store] in
+            store.shutdownOnQuit()
             if store.autoStopLocalDaemonOnQuit {
                 store.localDaemon.terminateSynchronouslyIfRunning()
             }
@@ -384,5 +397,6 @@ struct Aria2FlowApp: App {
         appDelegate.onMainWindowBecameVisible = { [store] in
             Task { await store.refreshNow() }
         }
+        appDelegate.flushPendingExternalURLsIfNeeded()
     }
 }

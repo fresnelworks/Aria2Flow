@@ -6,6 +6,7 @@ struct MenuBarView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
     @State private var quickURL: String = ""
+    @State private var isSubmitting: Bool = false
 
     private var activeTasks: [DownloadTask] {
         store.tasks.filter { $0.status == .active || $0.status == .waiting || $0.status == .paused }
@@ -95,15 +96,20 @@ struct MenuBarView: View {
                 TextField(tr(store.isZH, "Paste URL or magnet…", "粘贴链接或磁力链…"), text: $quickURL)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
+                    .disabled(isSubmitting)
                     .onSubmit(submitQuickURL)
 
                 Button(action: submitQuickURL) {
-                    Image(systemName: "arrow.right.circle.fill")
-                        .font(.system(size: 16))
-                        .foregroundStyle(quickURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.secondary.opacity(0.4) : FlowPalette.accent)
+                    if isSubmitting {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "arrow.right.circle.fill")
+                            .font(.system(size: 16))
+                            .foregroundStyle(quickURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.secondary.opacity(0.4) : FlowPalette.accent)
+                    }
                 }
                 .buttonStyle(ScalePressButtonStyle())
-                .disabled(quickURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(isSubmitting || quickURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
@@ -112,6 +118,33 @@ struct MenuBarView: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(FlowPalette.hairline, lineWidth: 0.75)
             )
+
+            if let banner = store.bannerMessage {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(store.bannerIsError ? FlowPalette.danger : FlowPalette.success)
+                        .frame(width: 6, height: 6)
+                    Text(banner)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(store.bannerIsError ? FlowPalette.danger : .secondary)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button {
+                        store.bannerMessage = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(
+                    (store.bannerIsError ? FlowPalette.danger : FlowPalette.success).opacity(0.08),
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+            }
 
             // Active transfers
             if activeTasks.isEmpty {
@@ -204,10 +237,35 @@ struct MenuBarView: View {
     }
 
     private func submitQuickURL() {
-        let value = quickURL
-        quickURL = ""
+        guard !isSubmitting else { return }
+        let trimmed = quickURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let submittedLines = trimmed
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        isSubmitting = true
         Task {
-            await store.quickAddURL(value)
+            let result = await store.quickAddURL(trimmed)
+            isSubmitting = false
+            let acceptedCount = max(0, submittedLines.count - result.remainingURIs.count)
+            guard acceptedCount > 0 else { return }
+            var toDrop: [String: Int] = [:]
+            for uri in submittedLines.prefix(acceptedCount) {
+                toDrop[uri, default: 0] += 1
+            }
+            let remaining = quickURL
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { line in
+                    guard !line.isEmpty else { return false }
+                    if let c = toDrop[line], c > 0 {
+                        toDrop[line] = c - 1
+                        return false
+                    }
+                    return true
+                }
+            quickURL = remaining.joined(separator: "\n")
         }
     }
 }

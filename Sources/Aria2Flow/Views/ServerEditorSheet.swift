@@ -46,6 +46,8 @@ struct ServerEditorSheet: View {
     @State private var testStatusText: String?
     @State private var testSucceeded: Bool = false
     @State private var lastDiagnostics: ConnectionDiagnostics?
+    @State private var testTask: Task<Void, Never>?
+    @State private var testGeneration: Int = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -87,6 +89,19 @@ struct ServerEditorSheet: View {
         .onAppear {
             loadInitialState()
         }
+        .onDisappear {
+            testTask?.cancel()
+            testTask = nil
+        }
+        .onChange(of: rpcSecret) { _, _ in invalidateInFlightTest() }
+        .onChange(of: proxyAuthKind) { _, _ in invalidateInFlightTest() }
+        .onChange(of: proxyUsername) { _, _ in invalidateInFlightTest() }
+        .onChange(of: proxyPasswordOrToken) { _, _ in invalidateInFlightTest() }
+        .onChange(of: customHeaders) { _, _ in invalidateInFlightTest() }
+        .onChange(of: tlsMode) { _, _ in invalidateInFlightTest() }
+        .onChange(of: pinnedFingerprint) { _, _ in invalidateInFlightTest() }
+        .onChange(of: transport) { _, _ in invalidateInFlightTest() }
+        .onChange(of: configMode) { _, _ in invalidateInFlightTest() }
     }
 
     // MARK: - Auto Detect Mode (Default)
@@ -338,6 +353,8 @@ struct ServerEditorSheet: View {
                 Spacer()
 
                 Button(tr(store.isZH, "Cancel", "取消")) {
+                    testTask?.cancel()
+                    testTask = nil
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
@@ -346,9 +363,21 @@ struct ServerEditorSheet: View {
                     if configMode == .autoDetect && lastDiagnostics == nil {
                         runDetectionOrTest(saveOnSuccess: true)
                     } else {
-                        let (profile, secrets) = buildDraft()
-                        store.saveServer(profile, secrets: secrets)
-                        dismiss()
+                        let (profile, secrets) = buildDraft(using: lastDiagnostics)
+                        do {
+                            _ = try RPCURLBuilder.build(from: profile.rpcURLString)
+                        } catch {
+                            testSucceeded = false
+                            testStatusText = localizedErrorText(error, zh: store.isZH)
+                            return
+                        }
+                        if store.saveServer(profile, secrets: secrets) {
+                            dismiss()
+                        } else {
+                            testSucceeded = false
+                            testStatusText = store.bannerMessage
+                                ?? tr(store.isZH, "Failed to save server configuration.", "保存服务器配置失败。")
+                        }
                     }
                 } label: {
                     Text(configMode == .autoDetect && lastDiagnostics == nil
@@ -393,26 +422,54 @@ struct ServerEditorSheet: View {
         timeoutSeconds = p.timeoutSeconds
         hideMetadata = p.hideMetadata
 
-        // Default to Auto Detect for new servers (or simple profiles); Manual if editing advanced proxy/TLS settings
-        let hasAdvancedConfig = !context.isNew && (p.proxyAuthKind != .none || p.tlsPolicy != .systemTrust || !p.localMountPath.isEmpty)
+        // Default to Auto Detect for new servers (or default-transport simple profiles);
+        // open in Manual if editing custom transport, proxy, TLS, mount path, or polling settings.
+        let hasAdvancedConfig = !context.isNew && (
+            p.transport != .auto
+                || p.proxyAuthKind != .none
+                || p.tlsPolicy != .systemTrust
+                || !p.localMountPath.isEmpty
+                || p.refreshIntervalSeconds != 1.0
+                || !p.hideMetadata
+        )
         configMode = hasAdvancedConfig ? .manual : .autoDetect
     }
 
-    private func applySmartExtraction(from raw: String) {
+    private func invalidateInFlightTest() {
+        testGeneration += 1
+        if testTask != nil {
+            testTask?.cancel()
+            testTask = nil
+            isTesting = false
+        }
         lastDiagnostics = nil
         testStatusText = nil
+    }
+
+    private func applySmartExtraction(from raw: String) {
+        // Ignore programmatic URL fill triggered by successful Detect & Test
+        if let resolved = lastDiagnostics?.resolvedRPCURL, raw == resolved {
+            return
+        }
+        invalidateInFlightTest()
         guard let parsed = RPCURLBuilder.parseSmartInput(raw) else { return }
+
+        // In Manual mode (or whenever pasting remote credentials without a scheme), keep the explicit
+        // cleaned HTTPS/WSS endpoint so RPCURLBuilder.build never silently downgrades to plaintext HTTP.
+        let hostLower = parsed.suggestedName.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        let isLoopback = hostLower == "localhost" || hostLower == "127.0.0.1" || hostLower == "::1"
+        let replacementURL = (configMode == .autoDetect && isLoopback) ? parsed.cleanAddress : parsed.cleanRPCURL
 
         if let secret = parsed.extractedRPCSecret {
             rpcSecret = secret
-            rpcURLString = parsed.cleanRPCURL
+            rpcURLString = replacementURL
         } else if let user = parsed.extractedBasicUsername {
             proxyAuthKind = .basic
             proxyUsername = user
             if let pass = parsed.extractedBasicPassword {
                 proxyPasswordOrToken = pass
             }
-            rpcURLString = parsed.cleanRPCURL
+            rpcURLString = replacementURL
         }
     }
 
@@ -434,9 +491,12 @@ struct ServerEditorSheet: View {
         var effectiveProxyPass = proxyPasswordOrToken
 
         if let parsed = RPCURLBuilder.parseSmartInput(rawURL) {
+            let hostLower = parsed.suggestedName.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            let isLoopback = hostLower == "localhost" || hostLower == "127.0.0.1" || hostLower == "::1"
+            let replacementURL = (configMode == .autoDetect && isLoopback) ? parsed.cleanAddress : parsed.cleanRPCURL
             if let extracted = parsed.extractedRPCSecret {
                 if effectiveSecret.isEmpty { effectiveSecret = extracted }
-                rawURL = parsed.cleanRPCURL
+                rawURL = replacementURL
             } else if let user = parsed.extractedBasicUsername {
                 if effectiveProxyKind == .none {
                     effectiveProxyKind = .basic
@@ -445,7 +505,17 @@ struct ServerEditorSheet: View {
                         effectiveProxyPass = pass
                     }
                 }
-                rawURL = parsed.cleanRPCURL
+                rawURL = replacementURL
+            } else if !parsed.hadExplicitScheme {
+                // If user entered a bare remote host alongside credentials in separate fields
+                // (or in Manual mode), default to HTTPS rather than letting RPCURLBuilder default to HTTP.
+                let hasCredentials = !effectiveSecret.isEmpty
+                    || effectiveProxyKind != .none
+                    || !effectiveProxyPass.isEmpty
+                    || !customHeaders.isEmpty
+                if !isLoopback && (hasCredentials || configMode == .manual) {
+                    rawURL = parsed.cleanRPCURL
+                }
             }
         }
 
@@ -457,11 +527,13 @@ struct ServerEditorSheet: View {
             ? (diag?.detectedDownloadDir ?? "")
             : defaultDownloadDir.trimmingCharacters(in: .whitespacesAndNewlines)
 
+        let effectiveTransport: TransportPreference = (configMode == .autoDetect && context.isNew) ? .auto : transport
+
         let profile = ServerProfile(
             id: context.profile.id,
             name: trimmedName.isEmpty ? fallbackName : trimmedName,
             rpcURLString: effectiveURL,
-            transport: configMode == .autoDetect ? .auto : transport,
+            transport: effectiveTransport,
             proxyAuthKind: effectiveProxyKind,
             proxyUsername: effectiveProxyUser,
             tlsPolicy: policy,
@@ -485,13 +557,22 @@ struct ServerEditorSheet: View {
     }
 
     private func runDetectionOrTest(saveOnSuccess: Bool) {
+        testTask?.cancel()
+        testGeneration += 1
+        let gen = testGeneration
         isTesting = true
         testStatusText = nil
         let rawAddr = rpcURLString
         let (draftProfile, draftSecrets) = buildDraft()
         let isAuto = (configMode == .autoDetect)
 
-        Task {
+        testTask = Task {
+            defer {
+                if testGeneration == gen {
+                    isTesting = false
+                    testTask = nil
+                }
+            }
             do {
                 let diag: ConnectionDiagnostics
                 if isAuto {
@@ -507,6 +588,8 @@ struct ServerEditorSheet: View {
                     )
                 }
 
+                guard !Task.isCancelled, testGeneration == gen else { return }
+
                 lastDiagnostics = diag
                 if let resolved = diag.resolvedRPCURL {
                     rpcURLString = resolved
@@ -520,9 +603,18 @@ struct ServerEditorSheet: View {
                 }
 
                 testSucceeded = true
-                let fallbackNote = diag.fellBackFromWebSocket
-                    ? tr(store.isZH, " (WSS unavailable; auto-fell back to HTTPS)", "（WebSocket 不可用，已自动回退至 HTTPS）")
-                    : ""
+                let fallbackNote: String
+                if diag.fellBackFromWebSocket {
+                    let httpLabel = diag.transport.isSecure ? "HTTPS" : "HTTP"
+                    let wsLabel = diag.transport.isSecure ? "WSS" : "WS"
+                    fallbackNote = tr(
+                        store.isZH,
+                        " (\(wsLabel) unavailable; auto-fell back to \(httpLabel))",
+                        "（WebSocket 不可用，已自动回退至 \(httpLabel)）"
+                    )
+                } else {
+                    fallbackNote = ""
+                }
                 testStatusText = tr(
                     store.isZH,
                     "Connected via \(diag.transport.rawValue) · aria2 \(diag.version) · \(diag.latencyMs) ms\(fallbackNote)",
@@ -530,15 +622,33 @@ struct ServerEditorSheet: View {
                 )
 
                 if saveOnSuccess {
-                    let (finalProfile, finalSecrets) = buildDraft(using: diag)
-                    store.saveServer(finalProfile, secrets: finalSecrets)
-                    dismiss()
+                    // Merge diagnostics into the frozen tested draft (never mix with concurrently-edited inputs).
+                    var finalProfile = draftProfile
+                    if let resolved = diag.resolvedRPCURL {
+                        finalProfile.rpcURLString = resolved
+                    }
+                    if finalProfile.defaultDownloadDir.isEmpty, let dir = diag.detectedDownloadDir {
+                        finalProfile.defaultDownloadDir = dir
+                    }
+                    if finalProfile.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       let host = try? RPCURLBuilder.build(from: finalProfile.rpcURLString).httpURL.host {
+                        finalProfile.name = host
+                    }
+                    if store.saveServer(finalProfile, secrets: draftSecrets) {
+                        dismiss()
+                    } else {
+                        testSucceeded = false
+                        testStatusText = store.bannerMessage
+                            ?? tr(store.isZH, "Failed to save server configuration.", "保存服务器配置失败。")
+                    }
                 }
+            } catch is CancellationError {
+                return
             } catch {
+                guard !Task.isCancelled, testGeneration == gen else { return }
                 testSucceeded = false
                 testStatusText = localizedErrorText(error, zh: store.isZH)
             }
-            isTesting = false
         }
     }
 }

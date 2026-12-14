@@ -40,6 +40,7 @@ struct WindowModeConfigurator: NSViewRepresentable {
         private var lastMode: AppViewMode?
         private weak var observedWindow: NSWindow?
         private var isApplyingProgrammaticFrame = false
+        private var programmaticResizeToken = 0
 
         private var savedMinimalSize: NSSize
         private var savedFullSize: NSSize
@@ -70,6 +71,7 @@ struct WindowModeConfigurator: NSViewRepresentable {
         private func recordCurrentWindowSize() {
             guard !isApplyingProgrammaticFrame,
                   let window = observedWindow,
+                  !window.styleMask.contains(.fullScreen),
                   let mode = lastMode else {
                 return
             }
@@ -83,7 +85,10 @@ struct WindowModeConfigurator: NSViewRepresentable {
         }
 
         func apply(mode: AppViewMode, to window: NSWindow, animate: Bool) {
-            if let prev = lastMode, prev != mode {
+            let isModeChange = (lastMode != mode)
+            let isFullScreen = window.styleMask.contains(.fullScreen)
+
+            if let prev = lastMode, prev != mode, !isFullScreen {
                 let currentSize = clamped(window.frame.size, for: prev, on: window.screen ?? NSScreen.main)
                 if prev == .minimal {
                     savedMinimalSize = currentSize
@@ -93,7 +98,14 @@ struct WindowModeConfigurator: NSViewRepresentable {
                 Self.persist(size: currentSize, for: prev)
             }
 
-            let isModeChange = (lastMode != mode)
+            // Lock out resize persistence BEFORE changing lastMode or window.minSize so synchronous
+            // AppKit constraints never clobber the target mode's saved size.
+            if isModeChange {
+                programmaticResizeToken += 1
+                isApplyingProgrammaticFrame = true
+            }
+            let token = programmaticResizeToken
+
             lastMode = mode
 
             window.titleVisibility = .hidden
@@ -105,36 +117,39 @@ struct WindowModeConfigurator: NSViewRepresentable {
 
             guard isModeChange else { return }
 
-            let screen = window.screen ?? NSScreen.main
-            let rawTarget = mode == .minimal ? savedMinimalSize : savedFullSize
-            let targetSize = clamped(rawTarget, for: mode, on: screen)
-            let current = window.frame
+            if !isFullScreen {
+                let screen = window.screen ?? NSScreen.main
+                let rawTarget = mode == .minimal ? savedMinimalSize : savedFullSize
+                let targetSize = clamped(rawTarget, for: mode, on: screen)
+                let current = window.frame
 
-            var newOrigin = NSPoint(
-                x: current.origin.x,
-                y: current.maxY - targetSize.height
-            )
+                var newOrigin = NSPoint(
+                    x: current.origin.x,
+                    y: current.maxY - targetSize.height
+                )
 
-            if let visible = screen?.visibleFrame {
-                if newOrigin.x + targetSize.width > visible.maxX {
-                    newOrigin.x = max(visible.minX, visible.maxX - targetSize.width)
+                if let visible = screen?.visibleFrame {
+                    if newOrigin.x + targetSize.width > visible.maxX {
+                        newOrigin.x = max(visible.minX, visible.maxX - targetSize.width)
+                    }
+                    if newOrigin.x < visible.minX {
+                        newOrigin.x = visible.minX
+                    }
+                    if newOrigin.y < visible.minY {
+                        newOrigin.y = visible.minY
+                    }
+                    if newOrigin.y + targetSize.height > visible.maxY {
+                        newOrigin.y = max(visible.minY, visible.maxY - targetSize.height)
+                    }
                 }
-                if newOrigin.x < visible.minX {
-                    newOrigin.x = visible.minX
-                }
-                if newOrigin.y < visible.minY {
-                    newOrigin.y = visible.minY
-                }
-                if newOrigin.y + targetSize.height > visible.maxY {
-                    newOrigin.y = max(visible.minY, visible.maxY - targetSize.height)
-                }
+
+                let targetFrame = NSRect(origin: newOrigin, size: targetSize)
+                window.setFrame(targetFrame, display: true, animate: animate)
             }
 
-            let targetFrame = NSRect(origin: newOrigin, size: targetSize)
-            isApplyingProgrammaticFrame = true
-            window.setFrame(targetFrame, display: true, animate: animate)
-            DispatchQueue.main.asyncAfter(deadline: .now() + (animate ? 0.35 : 0.05)) { [weak self] in
-                self?.isApplyingProgrammaticFrame = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + (animate && !isFullScreen ? 0.35 : 0.05)) { [weak self] in
+                guard let self, self.programmaticResizeToken == token else { return }
+                self.isApplyingProgrammaticFrame = false
             }
         }
 
