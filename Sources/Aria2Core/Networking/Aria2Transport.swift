@@ -50,27 +50,42 @@ enum JSONRPCEncoder {
 
     static func encodeRequest(id: String, method: String, params: [JSONValue], rpcSecret: String) throws -> Data {
         let prepared = prepareParams(method: method, params: params, rpcSecret: rpcSecret)
-        let req = Request(id: id, method: method, params: prepared)
-        return try JSONEncoder().encode(req)
+        let dict: [String: Any] = [
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": prepared.map { $0.toFoundation() }
+        ]
+        return try JSONSerialization.data(withJSONObject: dict, options: [])
     }
 
     static func decodeResponse(_ data: Data) throws -> JSONValue {
-        let decoded: Response
+        let rawObject: Any
         do {
-            decoded = try JSONDecoder().decode(Response.self, from: data)
+            rawObject = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
         } catch {
             let preview = String(data: data.prefix(240), encoding: .utf8) ?? "<binary>"
             throw Aria2Error.decodingError("\(error.localizedDescription) (body: \(preview))")
         }
 
-        if let err = decoded.error {
-            if err.code == 1 && err.message.lowercased().contains("unauthorized") {
-                throw Aria2Error.unauthorizedSecret
-            }
-            throw Aria2Error.rpcError(code: err.code, message: err.message)
+        guard let root = rawObject as? [String: Any] else {
+            let preview = String(data: data.prefix(240), encoding: .utf8) ?? "<binary>"
+            throw Aria2Error.decodingError("Expected JSON-RPC object (body: \(preview))")
         }
 
-        return decoded.result ?? .null
+        if let errDict = root["error"] as? [String: Any] {
+            let code = (errDict["code"] as? NSNumber)?.intValue ?? -1
+            let message = (errDict["message"] as? String) ?? "RPC error"
+            if code == 1 && message.lowercased().contains("unauthorized") {
+                throw Aria2Error.unauthorizedSecret
+            }
+            throw Aria2Error.rpcError(code: code, message: message)
+        }
+
+        guard let result = root["result"] else {
+            return .null
+        }
+        return JSONValue.fromFoundation(result)
     }
 }
 

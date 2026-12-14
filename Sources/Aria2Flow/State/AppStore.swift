@@ -487,9 +487,11 @@ final class AppStore {
         if case .error = connectionState {
             return max(4.0, baseInterval * 4.0)
         }
-        let hasActive = globalStat.numActive > 0
+        let hasActiveTraffic = globalStat.downloadSpeed > 0
+            || globalStat.uploadSpeed > 0
+            || tasks.contains(where: \.isFetchingMetadata)
         let windowVisible = Aria2FlowAppDelegate.shared?.hasVisibleMainWindow ?? true
-        switch (hasActive, windowVisible) {
+        switch (hasActiveTraffic, windowVisible) {
         case (true, true):
             return baseInterval
         case (true, false):

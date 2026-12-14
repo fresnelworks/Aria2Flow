@@ -28,7 +28,7 @@ enum FlowPalette {
     }
 }
 
-/// Sleek custom capsule progress track with subtle luminous shimmer while actively transferring.
+/// Clean custom capsule progress track with smooth progress transitions and 0% idle CPU.
 struct FlowProgressBar: View {
     let progress: Double
     let tint: Color
@@ -47,12 +47,6 @@ struct FlowProgressBar: View {
                 Capsule()
                     .fill(tint)
                     .frame(width: fillWidth)
-                    .overlay {
-                        if isActive && clamped > 0.02 && clamped < 0.995 {
-                            ActiveProgressShimmer()
-                                .clipShape(Capsule())
-                        }
-                    }
                     .animation(FlowMotion.smooth, value: clamped)
             }
         }
@@ -60,66 +54,89 @@ struct FlowProgressBar: View {
     }
 }
 
-/// GPU-composited linear shimmer using Core Animation instead of a 30fps SwiftUI TimelineView,
-/// eliminating MainActor layout wakeups while keeping smooth motion on active progress bars.
-private struct ActiveProgressShimmer: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var sweep = false
-
-    var body: some View {
-        if !reduceMotion {
-            GeometryReader { geo in
-                let bandWidth = max(28, geo.size.width * 0.32)
-                LinearGradient(
-                    colors: [.clear, .white.opacity(0.42), .clear],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                .frame(width: bandWidth)
-                .offset(x: sweep ? (geo.size.width + bandWidth) : -bandWidth)
-                .animation(
-                    .linear(duration: 1.65).repeatForever(autoreverses: false),
-                    value: sweep
-                )
-                .onAppear {
-                    sweep = true
-                }
-            }
-            .allowsHitTesting(false)
-        }
-    }
-}
-
-/// Subtle breathing status dot (animates only when `isPulsing` is true).
+/// Zero-MainActor-CPU status dot using a native Core Animation `CALayer` pulse
+/// (avoids SwiftUI `.repeatForever` triggering 120Hz `NSWindow layoutIfNeeded` cycles).
 struct PulseDot: View {
     let color: Color
     let isPulsing: Bool
     var size: CGFloat = 7
-    @State private var pulse = false
 
     var body: some View {
         ZStack {
             if isPulsing {
-                Circle()
-                    .fill(color.opacity(0.35))
-                    .frame(width: size, height: size)
-                    .scaleEffect(pulse ? 2.15 : 1.0)
-                    .opacity(pulse ? 0.0 : 0.7)
-                    .animation(
-                        .easeOut(duration: 1.6).repeatForever(autoreverses: false),
-                        value: pulse
-                    )
+                CoreAnimationPulseRing(color: NSColor(color), size: size)
+                    .frame(width: size * 2.2, height: size * 2.2)
             }
             Circle()
                 .fill(color)
                 .frame(width: size, height: size)
         }
         .frame(width: size * 2.2, height: size * 2.2)
-        .onAppear {
-            pulse = isPulsing
+    }
+}
+
+private struct CoreAnimationPulseRing: NSViewRepresentable {
+    let color: NSColor
+    let size: CGFloat
+
+    func makeNSView(context: Context) -> PulseRingNSView {
+        PulseRingNSView(color: color, dotSize: size)
+    }
+
+    func updateNSView(_ nsView: PulseRingNSView, context: Context) {
+        nsView.update(color: color, dotSize: size)
+    }
+
+    final class PulseRingNSView: NSView {
+        private let ringLayer = CALayer()
+        private var dotSize: CGFloat
+
+        init(color: NSColor, dotSize: CGFloat) {
+            self.dotSize = dotSize
+            super.init(frame: .zero)
+            wantsLayer = true
+            layer?.masksToBounds = false
+            ringLayer.backgroundColor = color.withAlphaComponent(0.38).cgColor
+            ringLayer.cornerRadius = dotSize / 2
+            layer?.addSublayer(ringLayer)
+            startPulseAnimation()
         }
-        .onChange(of: isPulsing) { _, active in
-            pulse = active
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func layout() {
+            super.layout()
+            ringLayer.bounds = CGRect(x: 0, y: 0, width: dotSize, height: dotSize)
+            ringLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            ringLayer.cornerRadius = dotSize / 2
+        }
+
+        func update(color: NSColor, dotSize: CGFloat) {
+            self.dotSize = dotSize
+            ringLayer.backgroundColor = color.withAlphaComponent(0.38).cgColor
+            ringLayer.cornerRadius = dotSize / 2
+            if ringLayer.animation(forKey: "flowPulse") == nil {
+                startPulseAnimation()
+            }
+        }
+
+        private func startPulseAnimation() {
+            let scale = CABasicAnimation(keyPath: "transform.scale")
+            scale.fromValue = 1.0
+            scale.toValue = 2.15
+
+            let opacity = CABasicAnimation(keyPath: "opacity")
+            opacity.fromValue = 0.7
+            opacity.toValue = 0.0
+
+            let group = CAAnimationGroup()
+            group.animations = [scale, opacity]
+            group.duration = 1.6
+            group.repeatCount = .infinity
+            group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            group.isRemovedOnCompletion = false
+            ringLayer.add(group, forKey: "flowPulse")
         }
     }
 }

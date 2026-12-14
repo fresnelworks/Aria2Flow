@@ -95,4 +95,57 @@ public enum JSONValue: Sendable, Equatable, Codable {
     public subscript(key: String) -> JSONValue? {
         objectValue?[key]
     }
+
+    /// High-speed zero-throw conversion from `JSONSerialization` Foundation objects,
+    /// avoiding repeated `DecodingError` throws in `JSONValue.init(from:)`.
+    public static func fromFoundation(_ raw: Any) -> JSONValue {
+        switch raw {
+        case is NSNull:
+            return .null
+        case let s as String:
+            return .string(s)
+        case let n as NSNumber:
+            if CFGetTypeID(n) == CFBooleanGetTypeID() {
+                return .bool(n.boolValue)
+            }
+            let objCType = n.objCType.pointee
+            if objCType == 0x64 || objCType == 0x66 { // 'd' or 'f'
+                return .double(n.doubleValue)
+            }
+            return .int(n.int64Value)
+        case let arr as [Any]:
+            return .array(arr.map(fromFoundation))
+        case let dict as [String: Any]:
+            var out: [String: JSONValue] = Dictionary(minimumCapacity: dict.count)
+            for (k, v) in dict {
+                out[k] = fromFoundation(v)
+            }
+            return .object(out)
+        default:
+            return .null
+        }
+    }
+
+    public func toFoundation() -> Any {
+        switch self {
+        case .null:
+            return NSNull()
+        case .bool(let b):
+            return b
+        case .int(let i):
+            return NSNumber(value: i)
+        case .double(let d):
+            return NSNumber(value: d)
+        case .string(let s):
+            return s
+        case .array(let arr):
+            return arr.map { $0.toFoundation() }
+        case .object(let obj):
+            var out: [String: Any] = Dictionary(minimumCapacity: obj.count)
+            for (k, v) in obj {
+                out[k] = v.toFoundation()
+            }
+            return out
+        }
+    }
 }

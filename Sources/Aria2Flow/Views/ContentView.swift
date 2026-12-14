@@ -369,7 +369,7 @@ private struct StatusBarView: View {
         HStack(spacing: 10) {
             PulseDot(
                 color: statusDotColor,
-                isPulsing: store.globalStat.numActive > 0 && statusDotColor == FlowPalette.success,
+                isPulsing: (store.globalStat.downloadSpeed > 0 || store.globalStat.uploadSpeed > 0) && statusDotColor == FlowPalette.success,
                 size: 6
             )
             Text(connectionLabel)
