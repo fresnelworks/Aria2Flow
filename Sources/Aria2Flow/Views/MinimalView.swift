@@ -149,7 +149,6 @@ struct MinimalView: View {
             }
         }
         .frame(height: 24)
-        .background(WindowTitlebarDragArea())
     }
 
     // MARK: - Compact Create Bar

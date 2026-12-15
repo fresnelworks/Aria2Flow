@@ -37,7 +37,7 @@ struct ContentView: View {
         HStack(spacing: 0) {
             if showSidebar {
                 VStack(spacing: 0) {
-                    // Integrated sidebar titlebar row alongside traffic lights
+                    // Integrated sidebar titlebar row aligned 1:1 with the 40pt native titlebar
                     HStack {
                         Spacer().frame(width: 68)
                         Spacer()
@@ -51,14 +51,16 @@ struct ContentView: View {
                         }
                     }
                     .padding(.horizontal, 10)
-                    .padding(.top, 9)
-                    .padding(.bottom, 7)
-                    .background(WindowTitlebarDragArea())
+                    .frame(height: 40)
 
                     SidebarView(store: store)
                 }
                 .frame(width: 224)
-                .background(.ultraThinMaterial)
+                .background {
+                    Rectangle()
+                        .fill(.ultraThinMaterial)
+                        .allowsHitTesting(false)
+                }
                 .transition(.move(edge: .leading).combined(with: .opacity))
 
                 Divider().opacity(0.6)
@@ -260,10 +262,12 @@ struct ContentView: View {
             )
         }
         .padding(.horizontal, 14)
-        .padding(.top, 9)
-        .padding(.bottom, 8)
-        .background(WindowTitlebarDragArea())
-        .background(.bar.opacity(0.65))
+        .frame(height: 40)
+        .background {
+            Rectangle()
+                .fill(.bar.opacity(0.65))
+                .allowsHitTesting(false)
+        }
     }
 }
 

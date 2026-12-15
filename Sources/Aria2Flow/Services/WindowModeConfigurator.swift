@@ -11,21 +11,41 @@ struct WindowModeConfigurator: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async {
-            if let window = view.window {
-                context.coordinator.attach(to: window)
-                context.coordinator.apply(mode: mode, to: window, animate: false)
-            }
+        let view = PassthroughObserverView()
+        view.onAttachToWindow = { [weak coordinator = context.coordinator] window in
+            coordinator?.attach(to: window)
+            coordinator?.apply(mode: mode, to: window, animate: false)
         }
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
+        if let observer = nsView as? PassthroughObserverView {
+            observer.onAttachToWindow = { [weak coordinator = context.coordinator] window in
+                coordinator?.attach(to: window)
+                coordinator?.apply(mode: mode, to: window, animate: false)
+            }
+        }
         DispatchQueue.main.async {
             if let window = nsView.window {
                 context.coordinator.attach(to: window)
                 context.coordinator.apply(mode: mode, to: window, animate: true)
+            }
+        }
+    }
+
+    /// Zero-footprint observer view that never intercepts mouse events or window drags.
+    private final class PassthroughObserverView: NSView {
+        var onAttachToWindow: ((NSWindow) -> Void)?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, let window else { return }
+                self.onAttachToWindow?(window)
             }
         }
     }
@@ -41,6 +61,13 @@ struct WindowModeConfigurator: NSViewRepresentable {
         private weak var observedWindow: NSWindow?
         private var isApplyingProgrammaticFrame = false
         private var programmaticResizeToken = 0
+        private lazy var fullModeToolbar: NSToolbar = {
+            let toolbar = NSToolbar(identifier: "Aria2FlowFullUnifiedToolbar")
+            toolbar.allowsUserCustomization = false
+            toolbar.autosavesConfiguration = false
+            toolbar.displayMode = .iconOnly
+            return toolbar
+        }()
 
         private var savedMinimalSize: NSSize
         private var savedFullSize: NSSize
@@ -108,12 +135,38 @@ struct WindowModeConfigurator: NSViewRepresentable {
 
             lastMode = mode
 
-            window.titleVisibility = .hidden
-            window.titlebarAppearsTransparent = true
-            window.styleMask.insert(.fullSizeContentView)
-            window.toolbar?.isVisible = false
-            window.isMovableByWindowBackground = (mode == .minimal)
-            window.minSize = mode == .minimal ? Self.minimalMinSize : Self.fullMinSize
+            if window.titleVisibility != .hidden {
+                window.titleVisibility = .hidden
+            }
+            if !window.titlebarAppearsTransparent {
+                window.titlebarAppearsTransparent = true
+            }
+            if window.titlebarSeparatorStyle != .none {
+                window.titlebarSeparatorStyle = .none
+            }
+            if !window.styleMask.contains(.fullSizeContentView) {
+                window.styleMask.insert(.fullSizeContentView)
+            }
+            if mode == .full {
+                if window.toolbar !== fullModeToolbar {
+                    window.toolbar = fullModeToolbar
+                }
+                if window.toolbarStyle != .unifiedCompact {
+                    window.toolbarStyle = .unifiedCompact
+                }
+            } else {
+                if window.toolbar != nil {
+                    window.toolbar = nil
+                }
+            }
+            let wantsBackgroundDrag = (mode == .minimal)
+            if window.isMovableByWindowBackground != wantsBackgroundDrag {
+                window.isMovableByWindowBackground = wantsBackgroundDrag
+            }
+            let targetMinSize = mode == .minimal ? Self.minimalMinSize : Self.fullMinSize
+            if window.minSize != targetMinSize {
+                window.minSize = targetMinSize
+            }
 
             guard isModeChange else { return }
 
@@ -180,40 +233,6 @@ struct WindowModeConfigurator: NSViewRepresentable {
             let h = UserDefaults.standard.double(forKey: k.height)
             guard w > 0, h > 0 else { return nil }
             return NSSize(width: w, height: h)
-        }
-    }
-}
-
-/// Invisible AppKit hit-area placed behind custom titlebar rows to provide native macOS
-/// window dragging and double-click-to-zoom (respecting System Settings `AppleActionOnDoubleClick`).
-struct WindowTitlebarDragArea: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-        TitlebarDragNSView()
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {}
-
-    private final class TitlebarDragNSView: NSView {
-        override var mouseDownCanMoveWindow: Bool { true }
-
-        override func mouseDown(with event: NSEvent) {
-            guard let window else {
-                super.mouseDown(with: event)
-                return
-            }
-            if event.clickCount == 2 {
-                let action = UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") ?? "Maximize"
-                switch action {
-                case "Minimize":
-                    window.performMiniaturize(nil)
-                case "None":
-                    break
-                default:
-                    window.performZoom(nil)
-                }
-            } else {
-                window.performDrag(with: event)
-            }
         }
     }
 }
