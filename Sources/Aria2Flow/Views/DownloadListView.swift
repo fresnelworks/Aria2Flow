@@ -341,6 +341,11 @@ struct DownloadListView: View {
     private func taskContextMenu(for task: DownloadTask) -> some View {
         let targets = store.selectedTaskIDs.contains(task.gid) ? store.selectedTasks : [task]
 
+        if targets.contains(where: \.isSeedingCompleted) {
+            Button(tr(store.isZH, "Stop Seeding & Mark Completed", "停止做种并标记为已完成")) {
+                Task { await store.finishSeedingTasks(targets) }
+            }
+        }
         if targets.contains(where: { $0.status == .active || $0.status == .waiting }) {
             Button(tr(store.isZH, "Pause", "暂停")) {
                 Task { await store.pauseTasks(targets) }
@@ -485,7 +490,7 @@ private struct DownloadCardRow: View, Equatable {
             HStack(alignment: .center, spacing: 10) {
                 PulseDot(
                     color: tint,
-                    isPulsing: task.status == .active && task.downloadSpeed > 0,
+                    isPulsing: task.status == .active && (task.downloadSpeed > 0 || (task.isSeeder && task.uploadSpeed > 0)),
                     size: 7
                 )
 
@@ -518,6 +523,10 @@ private struct DownloadCardRow: View, Equatable {
                         Text(tr(zh, "Fetching metadata…", "获取元数据中…"))
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(FlowPalette.accent)
+                    } else if task.status == .active && task.isSeeder {
+                        Text(task.uploadSpeed > 0 ? "↑ \(ByteFormatting.speed(task.uploadSpeed))" : tr(zh, "Seeding", "做种中"))
+                            .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(FlowPalette.success)
                     } else if task.status == .active {
                         Text(ByteFormatting.speed(task.downloadSpeed))
                             .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
@@ -620,9 +629,15 @@ private struct DownloadCardRow: View, Equatable {
                 .foregroundStyle(.secondary)
                 .frame(width: 34, alignment: .trailing)
 
-            Text(task.status == .active ? ByteFormatting.compactSpeed(task.downloadSpeed) : localizedStatus)
+            Text(
+                task.status == .active
+                    ? (task.isSeeder
+                        ? (task.uploadSpeed > 0 ? "↑ \(ByteFormatting.compactSpeed(task.uploadSpeed))" : tr(zh, "Seeding", "做种中"))
+                        : ByteFormatting.compactSpeed(task.downloadSpeed))
+                    : localizedStatus
+            )
                 .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                .foregroundStyle(task.status == .active ? FlowPalette.accent : .secondary)
+                .foregroundStyle(task.status == .active ? (task.isSeeder ? FlowPalette.success : FlowPalette.accent) : .secondary)
                 .frame(width: 72, alignment: .trailing)
         }
     }
@@ -649,7 +664,7 @@ private struct DownloadCardRow: View, Equatable {
 
     private var localizedStatus: String {
         switch task.status {
-        case .active: return tr(zh, "Active", "下载中")
+        case .active: return task.isSeeder ? tr(zh, "Seeding", "做种中") : tr(zh, "Active", "下载中")
         case .waiting: return tr(zh, "Waiting", "等待中")
         case .paused: return tr(zh, "Paused", "已暂停")
         case .complete: return tr(zh, "Completed", "已完成")

@@ -1,3 +1,4 @@
+import AppKit
 import Aria2Core
 import SwiftUI
 
@@ -7,6 +8,7 @@ struct MenuBarView: View {
     @Environment(\.openSettings) private var openSettings
     @State private var quickURL: String = ""
     @State private var isSubmitting: Bool = false
+    @State private var contentSize: CGSize = .zero
 
     private var activeTasks: [DownloadTask] {
         store.tasks.filter { $0.status == .active || $0.status == .waiting || $0.status == .paused }
@@ -191,7 +193,9 @@ struct MenuBarView: View {
                                 Text(task.isFetchingMetadata && task.downloadSpeed == 0
                                      ? tr(store.isZH, "Metadata…", "元数据…")
                                      : (task.status == .active
-                                        ? ByteFormatting.compactSpeed(task.downloadSpeed)
+                                        ? (task.isSeeder
+                                           ? (task.uploadSpeed > 0 ? "↑ \(ByteFormatting.compactSpeed(task.uploadSpeed))" : tr(store.isZH, "Seeding", "做种中"))
+                                           : ByteFormatting.compactSpeed(task.downloadSpeed))
                                         : String(format: "%.0f%%", task.progress * 100)))
                                     .font(.system(size: 10.5).monospacedDigit())
                                     .foregroundStyle(.secondary)
@@ -234,6 +238,16 @@ struct MenuBarView: View {
         }
         .padding(14)
         .frame(width: 330)
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { contentSize = geo.size }
+                    .onChange(of: geo.size) { _, newSize in
+                        contentSize = newSize
+                    }
+            }
+        )
+        .background(MenuBarWindowAnchor(targetSize: contentSize))
     }
 
     private func submitQuickURL() {
@@ -266,6 +280,89 @@ struct MenuBarView: View {
                     return true
                 }
             quickURL = remaining.joined(separator: "\n")
+        }
+    }
+}
+
+/// Keeps `MenuBarExtra(.window)`'s `NSWindow` sized to SwiftUI's live content height and pinned
+/// by its top edge (`maxY`) beneath the menu bar when switching servers or task counts change.
+private struct MenuBarWindowAnchor: NSViewRepresentable {
+    let targetSize: CGSize
+
+    func makeNSView(context: Context) -> AnchorView {
+        AnchorView()
+    }
+
+    func updateNSView(_ nsView: AnchorView, context: Context) {
+        nsView.scheduleApply(size: targetSize)
+    }
+
+    @MainActor
+    final class AnchorView: NSView {
+        private var targetSize: CGSize = .zero
+        private var scheduled = false
+        private weak var observedWindow: NSWindow?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if observedWindow !== window {
+                let center = NotificationCenter.default
+                if let old = observedWindow {
+                    center.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: old)
+                    center.removeObserver(self, name: NSWindow.didResizeNotification, object: old)
+                }
+                observedWindow = window
+                if let window {
+                    center.addObserver(self, selector: #selector(handleWindowEvent(_:)), name: NSWindow.didBecomeKeyNotification, object: window)
+                    center.addObserver(self, selector: #selector(handleWindowEvent(_:)), name: NSWindow.didResizeNotification, object: window)
+                }
+            }
+            scheduleApply(size: targetSize)
+        }
+
+        @objc private func handleWindowEvent(_ notification: Notification) {
+            scheduleApply(size: targetSize)
+        }
+
+        func scheduleApply(size: CGSize) {
+            guard size.width > 0, size.height > 0 else { return }
+            targetSize = size
+            guard !scheduled else { return }
+            scheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.scheduled = false
+                self.applyNow()
+            }
+        }
+
+        private func applyNow() {
+            guard targetSize.width > 0,
+                  targetSize.height > 0,
+                  let window,
+                  !window.styleMask.contains(.titled) else {
+                return
+            }
+
+            let targetWidth = ceil(targetSize.width)
+            let targetHeight = ceil(targetSize.height)
+            var frame = window.frame
+            guard frame.width > 0, frame.height > 0 else { return }
+            guard abs(frame.width - targetWidth) > 0.5 || abs(frame.height - targetHeight) > 0.5 else {
+                return
+            }
+
+            let anchorMaxY = frame.maxY
+            var newY = anchorMaxY - targetHeight
+            if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+                newY = max(visible.minY, newY)
+            }
+            frame.size.width = targetWidth
+            frame.size.height = targetHeight
+            frame.origin.y = newY
+            window.setFrame(frame, display: true)
         }
     }
 }

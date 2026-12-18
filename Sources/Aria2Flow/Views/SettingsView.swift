@@ -90,6 +90,23 @@ private struct GeneralSettingsTab: View {
                 .foregroundStyle(.secondary)
             }
 
+            Section {
+                Toggle(
+                    tr(store.isZH, "Stop seeding torrents at 100% (mark as Completed)", "种子下载完成（100%）后停止做种并标记为已完成"),
+                    isOn: $store.stopSeedingOnComplete
+                )
+            } header: {
+                Text(tr(store.isZH, "BitTorrent", "BitTorrent 种子"))
+            } footer: {
+                Text(tr(
+                    store.isZH,
+                    "Enabled by default. BitTorrent tasks stop seeding once they reach 100% and are marked as Completed. Turn off to continue seeding according to aria2's seed ratio and seed time settings.",
+                    "默认开启。种子任务达到 100% 后自动停止做种并标记为已完成；关闭后将按 aria2 的做种分享率与做种时间继续做种。"
+                ))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+
             Section(tr(store.isZH, "System & Notifications", "系统集成与通知")) {
                 Toggle(tr(store.isZH, "Notify when new downloads start", "新任务开始下载时发送通知"), isOn: $store.notifyOnDownloadStart)
                 Toggle(tr(store.isZH, "Notify when downloads complete", "下载完成时发送系统通知"), isOn: $store.enableNotifications)
@@ -395,6 +412,11 @@ private struct GlobalOptionsSettingsTab: View {
             }
 
             Section(tr(store.isZH, "Network & BitTorrent", "网络与 BitTorrent")) {
+                Toggle(
+                    tr(store.isZH, "Stop seeding torrents at 100% (mark as Completed)", "种子达到 100% 后停止做种（标记为已完成）"),
+                    isOn: $store.stopSeedingOnComplete
+                )
+
                 LabeledContent(tr(store.isZH, "Download Proxy", "下载代理")) {
                     TextField("", text: stringBinding(for: "all-proxy"), prompt: Text(tr(store.isZH, "None (e.g. http://127.0.0.1:7890)", "无（如 http://127.0.0.1:7890）")))
                         .textFieldStyle(.roundedBorder)

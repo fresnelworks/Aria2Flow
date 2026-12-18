@@ -301,6 +301,26 @@ public actor Aria2Client {
 
     // MARK: - Adding Downloads
 
+    /// True when the caller explicitly specified `seed-time` or `seed-ratio` in per-task options.
+    public static func hasExplicitSeedingOption(_ options: [String: String]) -> Bool {
+        let hasSeedTime = !(options["seed-time"]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let hasSeedRatio = !(options["seed-ratio"]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        return hasSeedTime || hasSeedRatio
+    }
+
+    /// Injects `seed-time=0` when `stopSeedingOnComplete` is enabled and no explicit seeding override was supplied.
+    public static func effectiveAddOptions(
+        _ options: [String: String],
+        stopSeedingOnComplete: Bool
+    ) -> [String: String] {
+        guard stopSeedingOnComplete, !hasExplicitSeedingOption(options) else {
+            return options
+        }
+        var updated = options
+        updated["seed-time"] = "0"
+        return updated
+    }
+
     @discardableResult
     public func addURI(_ rawURIs: [String], options: [String: String] = [:]) async throws -> String {
         let normalized = try rawURIs.map { try RPCURLBuilder.normalizeDownloadURI($0) }
@@ -451,6 +471,56 @@ public actor Aria2Client {
         }
     }
 
+    /// Stops seeding on completed (100%) BitTorrent tasks so aria2 marks them `complete`.
+    /// In aria2, calling `aria2.remove` on an active seeder cleanly stops seeding, keeps downloaded
+    /// files intact, runs post-download cleanup (such as `bt-remove-unselected-file`), and transitions
+    /// the task status to `complete`.
+    @discardableResult
+    public func finishSeeding(tasks: [DownloadTask]) async throws -> [String] {
+        var seen: Set<String> = []
+        var seederGIDs: [String] = []
+        for task in tasks where task.isSeedingCompleted {
+            if seen.insert(task.gid).inserted {
+                seederGIDs.append(task.gid)
+            }
+        }
+        guard !seederGIDs.isEmpty else { return [] }
+
+        let calls: [JSONValue] = seederGIDs.map { gid in
+            .object(["methodName": .string("aria2.remove"), "params": .array([.string(gid)])])
+        }
+        let result = try await transport.send(method: "system.multicall", params: [.array(calls)])
+        var finishedGIDs: [String] = []
+        if let entries = result.arrayValue {
+            for (index, entry) in entries.enumerated() {
+                if let errObj = entry.objectValue, let code = errObj["code"]?.intValue {
+                    let msg = errObj["message"]?.stringValue ?? "RPC error"
+                    let lower = msg.lowercased()
+                    if code == 1 && lower.contains("unauthorized") {
+                        throw Aria2Error.unauthorizedSecret
+                    }
+                    // Already completed/stopped before our RPC reached aria2; treat as benign.
+                    if code == 1 && lower.contains("not found") {
+                        continue
+                    }
+                    throw Aria2Error.rpcError(code: code, message: msg)
+                }
+                if index < seederGIDs.count {
+                    finishedGIDs.append(seederGIDs[index])
+                }
+            }
+        } else {
+            finishedGIDs = seederGIDs
+        }
+        if !finishedGIDs.isEmpty {
+            RPCActivityLogger.shared.record(
+                method: "aria2.remove",
+                summary: "Stopped seeding \(finishedGIDs.count) completed torrent(s)"
+            )
+        }
+        return finishedGIDs
+    }
+
     /// Removes only failed (`error` or `removed`) download results from aria2 while leaving completed items intact.
     @discardableResult
     public func clearFailedResults(from tasks: [DownloadTask]) async throws -> Int {
@@ -505,12 +575,16 @@ public actor Aria2Client {
     }
 
     @discardableResult
-    public func retry(task: DownloadTask, removeOriginal: Bool = true) async throws -> String {
+    public func retry(
+        task: DownloadTask,
+        removeOriginal: Bool = true,
+        options: [String: String] = [:]
+    ) async throws -> String {
         guard let uri = task.primaryURI else {
             throw Aria2Error.invalidInput("Cannot retry '\(task.displayName)': no source URI recorded.")
         }
-        var opts: [String: String] = [:]
-        if !task.dir.isEmpty {
+        var opts = options
+        if !task.dir.isEmpty && (opts["dir"] ?? "").isEmpty {
             opts["dir"] = task.dir
         }
         let newGID = try await addURI([uri], options: opts)

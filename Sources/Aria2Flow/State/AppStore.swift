@@ -129,6 +129,9 @@ private struct ServerSessionState {
     var knownNonStoppedGIDs: Set<String> = []
     var knownCompletedGIDs: Set<String> = []
     var recentlyAddedGIDs: Set<String> = []
+    var seedingOverrideGIDs: Set<String> = []
+    var autoFinishSeedingInFlightGIDs: Set<String> = []
+    var autoFinishSeedingAttempts: [String: Int] = [:]
 }
 
 @MainActor
@@ -179,6 +182,14 @@ final class AppStore {
     }
     var trackerProtocols: Set<String> {
         didSet { UserDefaults.standard.set(Array(trackerProtocols).sorted(), forKey: "aria2flow.trackerProtocols") }
+    }
+    var stopSeedingOnComplete: Bool {
+        didSet {
+            UserDefaults.standard.set(stopSeedingOnComplete, forKey: "aria2flow.stopSeedingOnComplete")
+            if stopSeedingOnComplete && !oldValue {
+                finishCompletedSeedersAcrossAllServers()
+            }
+        }
     }
 
     var isZH: Bool { language.isChinese }
@@ -335,6 +346,11 @@ final class AppStore {
             self.trackerProtocols = Set(savedProtocols)
         } else {
             self.trackerProtocols = ["udp", "https", "http", "ws"]
+        }
+        if UserDefaults.standard.object(forKey: "aria2flow.stopSeedingOnComplete") == nil {
+            self.stopSeedingOnComplete = true
+        } else {
+            self.stopSeedingOnComplete = UserDefaults.standard.bool(forKey: "aria2flow.stopSeedingOnComplete")
         }
 
         let loaded = repository.loadProfiles()
@@ -802,6 +818,27 @@ final class AppStore {
         let completedNow = Set(snapshot.tasks.filter { $0.status == .complete }.map(\.gid))
         session.knownCompletedGIDs = completedNow
         session.recentlyAddedGIDs.subtract(completedNow)
+        session.seedingOverrideGIDs.formIntersection(session.knownNonStoppedGIDs)
+
+        let activeCompletedSeederGIDs = Set(snapshot.tasks.filter(\.isSeedingCompleted).map(\.gid))
+        if !session.autoFinishSeedingAttempts.isEmpty {
+            session.autoFinishSeedingAttempts = session.autoFinishSeedingAttempts.filter {
+                activeCompletedSeederGIDs.contains($0.key)
+            }
+        }
+        var completedSeedersToFinish: [DownloadTask] = []
+        if stopSeedingOnComplete {
+            for task in snapshot.tasks
+            where task.isSeedingCompleted
+                && !session.seedingOverrideGIDs.contains(task.gid)
+                && !session.autoFinishSeedingInFlightGIDs.contains(task.gid)
+                && (session.autoFinishSeedingAttempts[task.gid] ?? 0) < 2
+            {
+                completedSeedersToFinish.append(task)
+                session.autoFinishSeedingInFlightGIDs.insert(task.gid)
+                session.autoFinishSeedingAttempts[task.gid, default: 0] += 1
+            }
+        }
 
         let tasksChanged = (session.tasks != snapshot.tasks)
         if tasksChanged {
@@ -872,6 +909,62 @@ final class AppStore {
             }
             if taskHistoryChanged {
                 self.taskSpeedHistory = session.taskSpeedHistory
+            }
+        }
+
+        if !completedSeedersToFinish.isEmpty {
+            Task { [weak self] in
+                await self?.autoFinishSeeding(completedSeedersToFinish, on: serverID)
+            }
+        }
+    }
+
+    private func autoFinishSeeding(_ targets: [DownloadTask], on serverID: UUID) async {
+        let gen = serverGenerations[serverID] ?? 0
+        let targetGIDs = Set(targets.map(\.gid))
+        defer {
+            if serverGenerations[serverID] == gen, var session = sessions[serverID] {
+                session.autoFinishSeedingInFlightGIDs.subtract(targetGIDs)
+                sessions[serverID] = session
+            }
+        }
+        guard let serverClient = clients[serverID], !targets.isEmpty else { return }
+
+        do {
+            _ = try await serverClient.finishSeeding(tasks: targets)
+            guard serverGenerations[serverID] == gen, !Task.isCancelled else { return }
+            await refreshServer(serverID)
+        } catch {
+            // Silently back off after capped attempts; manual actions still surface errors.
+            RPCActivityLogger.shared.record(
+                method: "aria2.remove",
+                summary: "Auto stop-seeding failed: \(error.localizedDescription)",
+                isError: true
+            )
+        }
+    }
+
+    private func finishCompletedSeedersAcrossAllServers() {
+        for (serverID, var session) in sessions {
+            session.autoFinishSeedingAttempts.removeAll()
+            guard clients[serverID] != nil else {
+                sessions[serverID] = session
+                continue
+            }
+            let targets = session.tasks.filter {
+                $0.isSeedingCompleted
+                    && !session.seedingOverrideGIDs.contains($0.gid)
+                    && !session.autoFinishSeedingInFlightGIDs.contains($0.gid)
+            }
+            for task in targets {
+                session.autoFinishSeedingInFlightGIDs.insert(task.gid)
+                session.autoFinishSeedingAttempts[task.gid] = 1
+            }
+            sessions[serverID] = session
+            if !targets.isEmpty {
+                Task { [weak self] in
+                    await self?.autoFinishSeeding(targets, on: serverID)
+                }
             }
         }
     }
@@ -955,8 +1048,14 @@ final class AppStore {
             return AddDownloadsResult(addedCount: 0, remainingURIs: cleanedURIs, remainingFiles: torrentFiles)
         }
 
+        let hasExplicitSeedingOverride = Aria2Client.hasExplicitSeedingOption(options)
+        let effectiveURIOptions = Aria2Client.effectiveAddOptions(
+            options,
+            stopSeedingOnComplete: stopSeedingOnComplete
+        )
+
         // `out` applies only to single-URI HTTP/FTP downloads, not multi-file torrents/metalinks.
-        var fileOptions = options
+        var fileOptions = effectiveURIOptions
         fileOptions.removeValue(forKey: "out")
         let targetServerID = selectedServerID
 
@@ -966,7 +1065,7 @@ final class AppStore {
         var remainingFiles = torrentFiles
         do {
             for (index, raw) in cleanedURIs.enumerated() {
-                let gid = try await client.addURI([raw], options: options)
+                let gid = try await client.addURI([raw], options: effectiveURIOptions)
                 addedGIDs.append(gid)
                 addedCount += 1
                 remainingURIs = Array(cleanedURIs.dropFirst(index + 1))
@@ -990,6 +1089,9 @@ final class AppStore {
             if !addedGIDs.isEmpty {
                 var session = sessions[targetServerID] ?? ServerSessionState()
                 session.recentlyAddedGIDs.formUnion(addedGIDs)
+                if hasExplicitSeedingOverride {
+                    session.seedingOverrideGIDs.formUnion(addedGIDs)
+                }
                 sessions[targetServerID] = session
             }
 
@@ -1002,6 +1104,9 @@ final class AppStore {
             if !addedGIDs.isEmpty {
                 var session = sessions[targetServerID] ?? ServerSessionState()
                 session.recentlyAddedGIDs.formUnion(addedGIDs)
+                if hasExplicitSeedingOverride {
+                    session.seedingOverrideGIDs.formUnion(addedGIDs)
+                }
                 sessions[targetServerID] = session
             }
             if addedCount > 0 {
@@ -1080,11 +1185,30 @@ final class AppStore {
         }
     }
 
+    func finishSeedingTasks(_ target: [DownloadTask]) async {
+        guard let client else { return }
+        let seeders = target.filter(\.isSeedingCompleted)
+        guard !seeders.isEmpty else { return }
+        do {
+            let finished = try await client.finishSeeding(tasks: seeders)
+            if !finished.isEmpty {
+                showBanner(tr(isZH, "Stopped seeding \(finished.count) torrent(s)", "已停止 \(finished.count) 个种子的做种并标记为已完成"))
+            }
+            await refreshNow()
+        } catch {
+            showBanner(localizedErrorText(error, zh: isZH), isError: true)
+        }
+    }
+
     func retryTask(_ task: DownloadTask) async {
         guard let client else { return }
         let targetServerID = selectedServerID
         do {
-            let newGID = try await client.retry(task: task, removeOriginal: true)
+            let retryOptions = Aria2Client.effectiveAddOptions(
+                [:],
+                stopSeedingOnComplete: stopSeedingOnComplete
+            )
+            let newGID = try await client.retry(task: task, removeOriginal: true, options: retryOptions)
             var session = sessions[targetServerID] ?? ServerSessionState()
             session.recentlyAddedGIDs.insert(newGID)
             sessions[targetServerID] = session

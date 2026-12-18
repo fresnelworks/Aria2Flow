@@ -395,10 +395,12 @@ private struct CompactActiveRow: View {
                     Text(task.isFetchingMetadata
                          ? tr(zh, "Metadata…", "获取元数据…")
                          : (task.status == .active
-                            ? ByteFormatting.compactSpeed(task.downloadSpeed)
+                            ? (task.isSeeder
+                               ? (task.uploadSpeed > 0 ? "↑ \(ByteFormatting.compactSpeed(task.uploadSpeed))" : tr(zh, "Seeding", "做种中"))
+                               : ByteFormatting.compactSpeed(task.downloadSpeed))
                             : (task.status == .paused ? tr(zh, "Paused", "已暂停") : tr(zh, "Waiting", "等待中"))))
                         .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
-                        .foregroundStyle(task.status == .active ? FlowPalette.accent : .secondary)
+                        .foregroundStyle(task.status == .active ? (task.isSeeder ? FlowPalette.success : FlowPalette.accent) : .secondary)
                         .opacity(isHovered ? 0 : 1)
 
                     HStack(spacing: 1) {

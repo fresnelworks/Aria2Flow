@@ -216,6 +216,16 @@ public struct DownloadTask: Sendable, Hashable, Identifiable {
         status.isRunningOrQueued && (files.first?.path.hasPrefix("[METADATA]") ?? false)
     }
 
+    /// True when a BitTorrent download has reached 100% and is actively seeding.
+    public var isSeedingCompleted: Bool {
+        status == .active
+            && isBitTorrent
+            && isSeeder
+            && !isFetchingMetadata
+            && totalLength > 0
+            && completedLength >= totalLength
+    }
+
     /// True only for completed/superseded magnet metadata stubs that have already been
     /// replaced by the real torrent download—never hides active, waiting, paused, or failed tasks.
     public var isMetadataOnly: Bool {
