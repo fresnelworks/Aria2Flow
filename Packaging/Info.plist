@@ -16,7 +16,7 @@
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
-    <string>io.github.natelindev.Aria2Flow</string>
+    <string>com.fresnelworks.aria2flow</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
@@ -33,12 +33,14 @@
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2026 FresnelWorks. Licensed under GNU GPL v3.0.</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
     <key>SUEnableAutomaticChecks</key>
     <true/>
     <key>SUFeedURL</key>
-    <string>https://natelindev.github.io/Aria2Flow/appcast.xml</string>
+    <string>https://fresnelworks.com/aria2flow/appcast.xml</string>
     <key>SUPublicEDKey</key>
     <string>__SPARKLE_EDKEY__</string>
     <key>CFBundleURLTypes</key>

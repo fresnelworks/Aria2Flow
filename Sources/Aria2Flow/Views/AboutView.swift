@@ -1,4 +1,5 @@
 import Aria2Core
+import FresnelKit
 import SwiftUI
 
 struct AboutView: View {
@@ -12,10 +13,11 @@ struct AboutView: View {
         Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
     }
 
-    private let repoURL = URL(string: "https://github.com/natelindev/Aria2Flow")!
-    private let releasesURL = URL(string: "https://github.com/natelindev/Aria2Flow/releases")!
-    private let issuesURL = URL(string: "https://github.com/natelindev/Aria2Flow/issues")!
-    private let licenseURL = URL(string: "https://github.com/natelindev/Aria2Flow/blob/main/LICENSE")!
+    private let homepageURL = URL(string: "https://fresnelworks.com/aria2flow")!
+    private let repoURL = URL(string: "https://github.com/fresnelworks/Aria2Flow")!
+    private let releasesURL = URL(string: "https://github.com/fresnelworks/Aria2Flow/releases")!
+    private let issuesURL = URL(string: "https://github.com/fresnelworks/Aria2Flow/issues")!
+    private let licenseURL = URL(string: "https://github.com/fresnelworks/Aria2Flow/blob/main/LICENSE")!
 
     var body: some View {
         VStack(spacing: 16) {
@@ -45,20 +47,20 @@ struct AboutView: View {
 
             VStack(spacing: 6) {
                 aboutLinkRow(
+                    title: tr(zh, "Product Page", "产品主页"),
+                    subtitle: "fresnelworks.com/aria2flow",
+                    systemImage: "globe",
+                    url: homepageURL
+                )
+                aboutLinkRow(
                     title: tr(zh, "GitHub Repository", "GitHub 开源仓库"),
-                    subtitle: "github.com/natelindev/Aria2Flow",
+                    subtitle: "github.com/fresnelworks/Aria2Flow",
                     systemImage: "chevron.left.forwardslash.chevron.right",
                     url: repoURL
                 )
                 aboutLinkRow(
-                    title: tr(zh, "Releases & Updates", "发布版本与更新日志"),
-                    subtitle: tr(zh, "Universal (Apple Silicon & Intel)", "通用二进制（Apple Silicon & Intel）"),
-                    systemImage: "arrow.down.circle",
-                    url: releasesURL
-                )
-                aboutLinkRow(
                     title: tr(zh, "Report an Issue", "反馈问题与建议"),
-                    subtitle: "github.com/natelindev/Aria2Flow/issues",
+                    subtitle: "github.com/fresnelworks/Aria2Flow/issues",
                     systemImage: "exclamationmark.bubble",
                     url: issuesURL
                 )
@@ -66,7 +68,13 @@ struct AboutView: View {
 
             Divider().opacity(0.5)
 
+            FresnelMoreAppsSection(currentApp: .aria2flow, isChinese: zh, compact: true)
+
+            Divider().opacity(0.5)
+
             VStack(spacing: 6) {
+                FresnelStudioSignatureView(currentApp: .aria2flow, isChinese: zh)
+
                 Button {
                     NSWorkspace.shared.open(licenseURL)
                 } label: {
@@ -76,15 +84,7 @@ struct AboutView: View {
                 }
                 .buttonStyle(.plain)
 
-                Text(tr(
-                    zh,
-                    "Built with Swift 6, SwiftUI, Sparkle 2, and aria2.",
-                    "使用 Swift 6、SwiftUI、Sparkle 2 与 aria2 构建。"
-                ))
-                .font(.system(size: 10.5))
-                .foregroundStyle(.tertiary)
-
-                Text("Copyright © 2026 Aria2Flow Contributors")
+                Text("Copyright © 2026 FresnelWorks & Contributors")
                     .font(.system(size: 10.5))
                     .foregroundStyle(.tertiary)
             }
@@ -92,7 +92,7 @@ struct AboutView: View {
         .padding(.horizontal, 24)
         .padding(.top, 22)
         .padding(.bottom, 18)
-        .frame(width: 360)
+        .frame(width: 390)
     }
 
     private func aboutLinkRow(title: String, subtitle: String, systemImage: String, url: URL) -> some View {

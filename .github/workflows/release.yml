@@ -4,55 +4,55 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading v (e.g. 0.2.0)"
+        required: false
+        type: string
+      draft:
+        description: "Publish GitHub Release as draft"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
-  release:
-    runs-on: macos-15-intel
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Extract version
-        id: meta
+      - id: resolve
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-
-      - name: Run tests
-        run: swift test
-
-      - name: Build Universal Aria2Flow.app & ZIP
-        env:
-          VERSION: ${{ steps.meta.outputs.version }}
-          BUILD_NUMBER: ${{ github.run_number }}
-          SPARKLE_EDKEY: ${{ secrets.SPARKLE_PUBLIC_EDKEY }}
-          UNIVERSAL: "1"
-          CREATE_ARCHIVE: "1"
-        run: |
-          chmod +x scripts/build-app.sh
-          ./scripts/build-app.sh
-
-      - name: Generate Sparkle appcast (when private key is configured)
-        env:
-          SPARKLE_PRIVATE_EDKEY: ${{ secrets.SPARKLE_PRIVATE_EDKEY }}
-        run: |
-          if [[ -n "${SPARKLE_PRIVATE_EDKEY:-}" ]]; then
-            SPARKLE_BIN="$(find .build/artifacts -type f -name generate_appcast | head -n 1)"
-            if [[ -n "$SPARKLE_BIN" ]]; then
-              mkdir -p dist/appcast
-              cp "dist/Aria2Flow-${{ steps.meta.outputs.version }}.zip" dist/appcast/
-              printf "%s" "$SPARKLE_PRIVATE_EDKEY" | "$SPARKLE_BIN" --ed-key-file - \
-                --download-url-prefix "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/" \
-                dist/appcast
-            fi
+          if [[ -n "${{ inputs.version }}" ]]; then
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          generate_release_notes: true
-          files: |
-            dist/Aria2Flow-${{ steps.meta.outputs.version }}.zip
-            dist/appcast/appcast.xml
+  release:
+    needs: meta
+    uses: fresnelworks/release-kit/.github/workflows/macos-release.yml@main
+    with:
+      app_name: Aria2Flow
+      bundle_id: com.fresnelworks.aria2flow
+      version: ${{ needs.meta.outputs.version }}
+      build_number: ${{ github.run_number }}
+      arch: universal
+      min_system_version: "14.0"
+      homepage_url: "https://fresnelworks.com/aria2flow"
+      cask_desc: "Modern native macOS client for local and remote HTTPS/WSS aria2 servers"
+      release_base_url: "https://github.com/${{ github.repository }}/releases/download/v${{ needs.meta.outputs.version }}"
+      release_notes_url: "https://github.com/${{ github.repository }}/releases/tag/v${{ needs.meta.outputs.version }}"
+      appcast_json_url: "https://fresnelworks.com/aria2flow/appcast.json"
+      sparkle_feed_url: "https://fresnelworks.com/aria2flow/appcast.xml"
+      sparkle_public_ed_key: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
+      test_command: "swift test"
+      build_command: "chmod +x scripts/build-app.sh && UNIVERSAL=1 CREATE_ARCHIVE=0 SPARKLE_EDKEY=\"$SPARKLE_PUBLIC_ED_KEY\" ./scripts/build-app.sh"
+      app_bundle_path: "dist/Aria2Flow.app"
+      out_dir: "dist"
+      draft: ${{ inputs.draft || false }}
+    secrets: inherit

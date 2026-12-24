@@ -18,7 +18,8 @@ let package = Package(
         )
     ],
     dependencies: [
-        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.0")
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.0"),
+        .package(url: "https://github.com/fresnelworks/FresnelKit.git", from: "1.0.0")
     ],
     targets: [
         .target(
@@ -32,6 +33,7 @@ let package = Package(
             name: "Aria2Flow",
             dependencies: [
                 "Aria2Core",
+                "FresnelKit",
                 .product(name: "Sparkle", package: "Sparkle")
             ],
             swiftSettings: [

@@ -198,3 +198,8 @@ open dist/Aria2Flow.app
 Issues, pull requests, and translations are welcome!
 
 Aria2Flow is free and open-source software licensed under the [**GNU General Public License v3.0**](LICENSE).
+
+---
+
+**Part of [FresnelWorks](https://fresnelworks.com/?ref=aria2flow)** — focused, native, local-first desktop software.  
+Also by FresnelWorks: [MuxBench](https://muxbench.app/?ref=aria2flow) (native hardware telemetry workbench) · [VeilDesk](https://veildesk.app/?ref=aria2flow) (zero-network reversible document redaction workbench).

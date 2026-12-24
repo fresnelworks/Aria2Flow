@@ -1,9 +1,10 @@
 import AppKit
 import Aria2Core
+import FresnelKit
 import SwiftUI
 
 extension Notification.Name {
-    static let aria2FlowReopenMainWindow = Notification.Name("io.github.natelindev.Aria2Flow.reopenMainWindow")
+    static let aria2FlowReopenMainWindow = Notification.Name("com.fresnelworks.aria2flow.reopenMainWindow")
 }
 
 @MainActor
@@ -336,6 +337,17 @@ struct Aria2FlowApp: App {
                     }
                 }
             }
+
+            CommandGroup(after: .help) {
+                Divider()
+                Button(tr(store.isZH, "More Apps by FresnelWorks…", "更多 FresnelWorks 应用…")) {
+                    appDelegate.prepareForWindowPresentation()
+                    openWindow(id: "more-apps")
+                }
+                Button(tr(store.isZH, "Visit fresnelworks.com", "访问 FresnelWorks 官网")) {
+                    NSWorkspace.shared.open(FresnelBrand.websiteURL(ref: .aria2flow))
+                }
+            }
         }
 
         MenuBarExtra {
@@ -367,6 +379,13 @@ struct Aria2FlowApp: App {
 
         Window(tr(store.isZH, "About Aria2Flow", "关于 Aria2Flow"), id: "about") {
             AboutView(zh: store.isZH)
+                .tint(FlowPalette.accent)
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
+
+        Window(tr(store.isZH, "More Apps by FresnelWorks", "更多 FresnelWorks 应用"), id: "more-apps") {
+            FresnelMoreAppsWindowView(currentApp: .aria2flow, isChinese: store.isZH)
                 .tint(FlowPalette.accent)
         }
         .windowResizability(.contentSize)

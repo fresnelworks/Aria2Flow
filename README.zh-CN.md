@@ -199,3 +199,8 @@ open dist/Aria2Flow.app
 欢迎提交 Issue、Pull Request 或改进多语言翻译！
 
 Aria2Flow 是自由开源软件，采用 [**GNU General Public License v3.0 (GPL-3.0)**](LICENSE) 协议开源。
+
+---
+
+**由 [FresnelWorks](https://fresnelworks.com/?ref=aria2flow) 打造** — 专注本地优先的原生桌面工具。  
+同工作室出品：[MuxBench](https://muxbench.app/?ref=aria2flow)（原生硬件遥测工作台） · [VeilDesk](https://veildesk.app/?ref=aria2flow)（零联网可逆文档脱敏工作台）。
