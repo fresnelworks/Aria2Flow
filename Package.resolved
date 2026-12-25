@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/fresnelworks/FresnelKit.git",
       "state" : {
-        "revision" : "3f375d09dff5aef4adb0b3e441ebd20bd6650f9e",
-        "version" : "1.0.0"
+        "revision" : "05184af6f71c629e34f431f67de76f9879fd324a",
+        "version" : "1.1.0"
       }
     },
     {
