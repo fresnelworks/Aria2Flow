@@ -59,6 +59,8 @@ public enum Aria2Error: Error, Sendable, Equatable, LocalizedError {
     case notConnected
     case invalidInput(String)
     case secretStoreError(String)
+    case localDaemonNotInstalled
+    case localDaemonStartFailed(String)
     case localDaemonError(String)
 
     public var errorDescription: String? {
@@ -118,6 +120,12 @@ public enum Aria2Error: Error, Sendable, Equatable, LocalizedError {
             return msg
         case .secretStoreError(let msg):
             return zh ? "凭据存储错误：\(msg)" : "Credential store error: \(msg)"
+        case .localDaemonNotInstalled:
+            return zh
+                ? "未检测到本地 aria2c 引擎。请连接远程 aria2 服务器，或先安装本地 aria2（brew install aria2）。"
+                : "Local aria2c engine is not installed. Connect to a remote aria2 server, or install aria2 locally (brew install aria2)."
+        case .localDaemonStartFailed(let msg):
+            return zh ? "启动本地 aria2c 失败：\(msg)" : "Failed to start aria2c: \(msg)"
         case .localDaemonError(let msg):
             return zh ? "本地 aria2c 错误：\(msg)" : "Local aria2c error: \(msg)"
         }

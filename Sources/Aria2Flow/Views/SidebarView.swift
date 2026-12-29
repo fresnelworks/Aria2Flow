@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SidebarView: View {
     @Bindable var store: AppStore
+    @State private var profilePendingDelete: ServerProfile?
 
     var body: some View {
         ScrollView {
@@ -67,7 +68,7 @@ struct SidebarView: View {
                             if store.profiles.count > 1 {
                                 Divider()
                                 Button(tr(store.isZH, "Delete Server", "删除服务器"), role: .destructive) {
-                                    store.deleteServer(profile)
+                                    profilePendingDelete = profile
                                 }
                             }
                         }
@@ -78,6 +79,28 @@ struct SidebarView: View {
             .padding(.vertical, 12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .alert(
+            tr(store.isZH, "Delete Server?", "删除服务器？"),
+            isPresented: Binding(
+                get: { profilePendingDelete != nil },
+                set: { if !$0 { profilePendingDelete = nil } }
+            ),
+            presenting: profilePendingDelete
+        ) { profile in
+            Button(tr(store.isZH, "Delete", "删除"), role: .destructive) {
+                store.deleteServer(profile)
+                profilePendingDelete = nil
+            }
+            Button(tr(store.isZH, "Cancel", "取消"), role: .cancel) {
+                profilePendingDelete = nil
+            }
+        } message: { profile in
+            Text(tr(
+                store.isZH,
+                "Remove \"\(profile.name)\" and its saved credentials from this Mac? Active downloads on the server will not be stopped.",
+                "要从本机移除「\(profile.name)」及其保存的凭据吗？服务器上的下载任务不会被停止。"
+            ))
+        }
     }
 
     private func sectionHeader(_ text: String) -> some View {

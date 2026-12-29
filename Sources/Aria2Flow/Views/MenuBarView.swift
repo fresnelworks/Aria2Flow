@@ -150,16 +150,42 @@ struct MenuBarView: View {
 
             // Active transfers
             if activeTasks.isEmpty {
-                VStack(spacing: 4) {
-                    Text(tr(store.isZH, "No active transfers", "当前无活动下载"))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    Text(tr(store.isZH, "Paste a URL above to start", "在上方粘贴链接即可开始"))
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
+                if case .error(let message) = store.connectionState {
+                    VStack(spacing: 4) {
+                        Text(tr(store.isZH, "Connection error", "连接失败"))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(FlowPalette.danger)
+                        Text(message)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                } else if case .disconnected = store.connectionState {
+                    VStack(spacing: 4) {
+                        Text(tr(store.isZH, "Disconnected", "未连接"))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        Text(tr(store.isZH, "Open main window to connect", "打开主窗口以连接"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                } else {
+                    VStack(spacing: 4) {
+                        Text(tr(store.isZH, "No active transfers", "当前无活动下载"))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        Text(tr(store.isZH, "Paste a URL above to start", "在上方粘贴链接即可开始"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 16)
             } else {
                 VStack(spacing: 8) {
                     ForEach(activeTasks.prefix(5)) { task in
@@ -204,6 +230,25 @@ struct MenuBarView: View {
                         }
                         .padding(8)
                         .background(FlowPalette.subtleFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+
+                    if activeTasks.count > 5 {
+                        let remaining = activeTasks.count - 5
+                        Button {
+                            if let delegate = Aria2FlowAppDelegate.shared {
+                                delegate.showMainWindow()
+                            } else {
+                                openWindow(id: "main")
+                                NSApp.activate(ignoringOtherApps: true)
+                            }
+                        } label: {
+                            Text(tr(store.isZH, "+\(remaining) more in main window", "还有 \(remaining) 个任务，在主窗口查看"))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 2)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
             }

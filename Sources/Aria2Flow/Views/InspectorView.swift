@@ -616,9 +616,19 @@ struct InspectorView: View {
                 .foregroundStyle(.tertiary)
 
             if store.inspectedPeers.isEmpty {
-                Text(tr(store.isZH, "No connected peers.", "当前无活动节点。"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if store.isLoadingInspector {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(tr(store.isZH, "Loading peers…", "正在加载节点…"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text(tr(store.isZH, "No connected peers.", "当前无活动节点。"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             } else {
                 ForEach(store.inspectedPeers) { peer in
                     HStack {
@@ -707,9 +717,19 @@ struct InspectorView: View {
         let sortedKeys = store.inspectedOptions.keys.sorted()
         if sortedKeys.isEmpty {
             FlowCard {
-                Text(tr(store.isZH, "No task options loaded.", "暂无任务选项。"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if store.isLoadingInspector {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(tr(store.isZH, "Loading options…", "正在加载选项…"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text(tr(store.isZH, "No task options loaded.", "暂无任务选项。"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
         } else {
             FlowCard(padding: 10) {

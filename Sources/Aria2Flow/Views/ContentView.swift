@@ -5,6 +5,7 @@ import SwiftUI
 struct ContentView: View {
     @Bindable var store: AppStore
     @State private var showSidebar: Bool = true
+    @State private var showClearFailedDeleteConfirm: Bool = false
 
     var body: some View {
         ZStack {
@@ -22,6 +23,24 @@ struct ContentView: View {
         }
         .sheet(item: $store.serverEditorContext) { ctx in
             ServerEditorSheet(store: store, context: ctx)
+        }
+        .alert(
+            tr(store.isZH, "Clear Failed Tasks & Delete Files?", "清空失败任务并删除文件？"),
+            isPresented: $showClearFailedDeleteConfirm
+        ) {
+            Button(tr(store.isZH, "Delete Files & Clear", "删除文件并清空"), role: .destructive) {
+                Task {
+                    await store.clearAllFailed(deleteFiles: true)
+                }
+            }
+            Button(tr(store.isZH, "Cancel", "取消"), role: .cancel) {}
+        } message: {
+            let count = store.count(for: .failed)
+            Text(tr(
+                store.isZH,
+                "Partial downloads and .aria2 control files for \(count) failed task(s) will be moved to Trash, or permanently deleted if the volume does not support Trash.",
+                "将同时删除 \(count) 个失败任务的未完成文件和 .aria2 控制文件。支持废纸篓的磁盘会移至废纸篓，网络共享盘（SMB/NFS）可能会被永久删除。"
+            ))
         }
     }
 
@@ -183,7 +202,7 @@ struct ContentView: View {
 
                 if store.canDeleteLocalFilesOnSelectedServer {
                     Button(tr(store.isZH, "Clear All Failed & Delete Files", "清空失败任务并删除文件"), role: .destructive) {
-                        Task { await store.clearAllFailed(deleteFiles: true) }
+                        showClearFailedDeleteConfirm = true
                     }
                     .disabled(store.count(for: .failed) == 0)
                 }

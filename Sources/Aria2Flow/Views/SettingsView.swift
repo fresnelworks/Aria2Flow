@@ -364,7 +364,7 @@ private struct GlobalOptionsSettingsTab: View {
         Form {
             Section(tr(store.isZH, "Storage", "存储")) {
                 LabeledContent(tr(store.isZH, "Download Folder", "默认下载目录")) {
-                    TextField("", text: stringBinding(for: "dir"), prompt: Text("/downloads"))
+                    TextField("", text: stringBinding(for: "dir"), prompt: Text(tr(store.isZH, "~/Downloads", "~/Downloads")))
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 280)
                 }
@@ -1037,7 +1037,7 @@ private struct UpdatesSettingsTab: View {
 
                 HStack(spacing: 10) {
                     Button(tr(store.isZH, "Check for Updates…", "检查更新…")) {
-                        store.updater.checkForUpdates()
+                        store.updater.checkForUpdates(isZH: store.isZH)
                     }
                     .disabled(!store.updater.canCheckForUpdates)
 
@@ -1051,7 +1051,7 @@ private struct UpdatesSettingsTab: View {
                 }
             }
 
-            Section("Homebrew Cask") {
+            Section(tr(store.isZH, "Homebrew Cask", "Homebrew 安装")) {
                 Text("brew upgrade --cask aria2flow")
                     .font(.caption.monospaced())
                     .textSelection(.enabled)

@@ -13,11 +13,11 @@
   </p>
 
   <p>
-    <a href="https://github.com/natelindev/Aria2Flow/releases/latest">
-      <img src="https://img.shields.io/github/v/release/natelindev/Aria2Flow?color=155EEF" alt="Latest Release" />
+    <a href="https://github.com/fresnelworks/Aria2Flow/releases/latest">
+      <img src="https://img.shields.io/github/v/release/fresnelworks/Aria2Flow?color=155EEF" alt="Latest Release" />
     </a>
-    <a href="https://github.com/natelindev/Aria2Flow/actions/workflows/ci.yml">
-      <img src="https://github.com/natelindev/Aria2Flow/actions/workflows/ci.yml/badge.svg" alt="CI Status" />
+    <a href="https://github.com/fresnelworks/Aria2Flow/actions/workflows/ci.yml">
+      <img src="https://github.com/fresnelworks/Aria2Flow/actions/workflows/ci.yml/badge.svg" alt="CI Status" />
     </a>
     <img src="https://img.shields.io/badge/macOS-14%2B-155EEF?logo=apple&logoColor=white" alt="macOS 14+" />
     <img src="https://img.shields.io/badge/Arch-Apple%20Silicon%20%2B%20Intel-155EEF" alt="Universal Binary (arm64 + x86_64)" />
@@ -104,7 +104,7 @@ Most macOS `aria2` GUIs break when connecting to remote servers behind **HTTPS r
 
 ### Local `aria2c` & Auto-Updates
 - **Optional Managed Local Daemon:** Automatically discovers Homebrew `aria2c` (`/opt/homebrew/bin/aria2c` or `/usr/local/bin/aria2c`) or a custom binary path with session persistence and one-click start/stop.
-- **Auto-Updates & Homebrew Tap:** Integrated **Sparkle 2** updater and official Homebrew Tap ([`natelindev/homebrew-tap`](https://github.com/natelindev/homebrew-tap), definition mirrored in [`Packaging/Homebrew/aria2flow.rb`](Packaging/Homebrew/aria2flow.rb)).
+- **Auto-Updates & Homebrew Tap:** Integrated **Sparkle 2** updater and official Homebrew Tap ([`fresnelworks/homebrew-tap`](https://github.com/fresnelworks/homebrew-tap), definition mirrored in [`Packaging/Homebrew/aria2flow.rb`](Packaging/Homebrew/aria2flow.rb)).
 
 ---
 
@@ -112,13 +112,13 @@ Most macOS `aria2` GUIs break when connecting to remote servers behind **HTTPS r
 
 ### Option 1: Homebrew Cask (Recommended)
 ```bash
-brew tap natelindev/tap
+brew tap fresnelworks/tap
 brew install --cask aria2flow
 ```
 
 Or install directly in one command:
 ```bash
-brew install --cask natelindev/tap/aria2flow
+brew install --cask fresnelworks/tap/aria2flow
 ```
 
 To upgrade later:
@@ -127,7 +127,7 @@ brew upgrade --cask aria2flow
 ```
 
 ### Option 2: Download Release (Universal — Apple Silicon & Intel)
-Download the latest Universal `.zip` (`Aria2Flow-0.1.0.zip`) from [**GitHub Releases**](https://github.com/natelindev/Aria2Flow/releases/latest), unzip it, move **Aria2Flow.app** into `/Applications`, and launch.
+Download the latest Universal `.dmg` from [**fresnelworks.com/aria2flow**](https://fresnelworks.com/aria2flow) or [**GitHub Releases**](https://github.com/fresnelworks/Aria2Flow/releases/latest), drag **Aria2Flow.app** into `/Applications`, and launch.
 
 > **Note for unsigned open-source builds:** On first launch, right-click **Aria2Flow.app** → **Open** (or run `xattr -dr com.apple.quarantine /Applications/Aria2Flow.app`).
 
@@ -135,7 +135,7 @@ Download the latest Universal `.zip` (`Aria2Flow-0.1.0.zip`) from [**GitHub Rele
 Requirements: **macOS 14+** and **Xcode / Swift 6**.
 
 ```bash
-git clone https://github.com/natelindev/Aria2Flow.git
+git clone https://github.com/fresnelworks/Aria2Flow.git
 cd Aria2Flow
 
 # Run unit tests (Swift Testing)

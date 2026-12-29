@@ -264,9 +264,9 @@ struct MinimalView: View {
                 Spacer(minLength: 6)
 
                 Button {
-                    store.openNewServerEditor()
+                    Task { await store.connect(to: store.selectedServerID) }
                 } label: {
-                    Text(tr(store.isZH, "Add Server", "添加服务器"))
+                    Text(tr(store.isZH, "Retry", "重试"))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 9)
@@ -275,8 +275,8 @@ struct MinimalView: View {
                 }
                 .buttonStyle(ScalePressButtonStyle())
 
-                Button(tr(store.isZH, "Retry", "重试")) {
-                    Task { await store.connect(to: store.selectedServerID) }
+                Button(tr(store.isZH, "Edit Server", "编辑服务器")) {
+                    store.openEditServerEditor(store.selectedProfile)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)

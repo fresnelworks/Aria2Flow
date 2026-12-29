@@ -13,11 +13,11 @@
   </p>
 
   <p>
-    <a href="https://github.com/natelindev/Aria2Flow/releases/latest">
-      <img src="https://img.shields.io/github/v/release/natelindev/Aria2Flow?color=155EEF" alt="最新版本" />
+    <a href="https://github.com/fresnelworks/Aria2Flow/releases/latest">
+      <img src="https://img.shields.io/github/v/release/fresnelworks/Aria2Flow?color=155EEF" alt="最新版本" />
     </a>
-    <a href="https://github.com/natelindev/Aria2Flow/actions/workflows/ci.yml">
-      <img src="https://github.com/natelindev/Aria2Flow/actions/workflows/ci.yml/badge.svg" alt="CI 状态" />
+    <a href="https://github.com/fresnelworks/Aria2Flow/actions/workflows/ci.yml">
+      <img src="https://github.com/fresnelworks/Aria2Flow/actions/workflows/ci.yml/badge.svg" alt="CI 状态" />
     </a>
     <img src="https://img.shields.io/badge/macOS-14%2B-155EEF?logo=apple&logoColor=white" alt="macOS 14+" />
     <img src="https://img.shields.io/badge/架构-Apple%20Silicon%20%2B%20Intel-155EEF" alt="通用二进制 (arm64 + x86_64)" />
@@ -104,7 +104,7 @@
 
 ### 本地 `aria2c` 托管与自动更新
 - **可选本地守护进程：** 自动检测 Homebrew 安装的 `aria2c`（`/opt/homebrew/bin/aria2c` 或 `/usr/local/bin/aria2c`）或自定义路径，支持断点会话持久化与一键启停。
-- **自动更新与 Homebrew Tap：** 集成 **Sparkle 2** 自动更新框架，并已发布官方 Homebrew Tap（[`natelindev/homebrew-tap`](https://github.com/natelindev/homebrew-tap)，Cask 定义同步保存于 [`Packaging/Homebrew/aria2flow.rb`](Packaging/Homebrew/aria2flow.rb)）。
+- **自动更新与 Homebrew Tap：** 集成 **Sparkle 2** 自动更新框架，并已发布官方 Homebrew Tap（[`fresnelworks/homebrew-tap`](https://github.com/fresnelworks/homebrew-tap)，Cask 定义同步保存于 [`Packaging/Homebrew/aria2flow.rb`](Packaging/Homebrew/aria2flow.rb)）。
 
 ---
 
@@ -112,13 +112,13 @@
 
 ### 方式一：Homebrew Cask（推荐）
 ```bash
-brew tap natelindev/tap
+brew tap fresnelworks/tap
 brew install --cask aria2flow
 ```
 
 或一条命令直接安装：
 ```bash
-brew install --cask natelindev/tap/aria2flow
+brew install --cask fresnelworks/tap/aria2flow
 ```
 
 后续更新：
@@ -127,7 +127,7 @@ brew upgrade --cask aria2flow
 ```
 
 ### 方式二：下载安装包（通用版，支持 Apple Silicon 与 Intel Mac）
-前往 [**GitHub Releases**](https://github.com/natelindev/Aria2Flow/releases/latest) 下载最新的通用二进制 `.zip`（`Aria2Flow-0.1.0.zip`），解压后将 **Aria2Flow.app** 拖入「应用程序」文件夹即可使用。
+前往 [**fresnelworks.com/aria2flow**](https://fresnelworks.com/aria2flow) 或 [**GitHub Releases**](https://github.com/fresnelworks/Aria2Flow/releases/latest) 下载最新的通用二进制 `.dmg`，打开后将 **Aria2Flow.app** 拖入「应用程序」文件夹即可使用。
 
 > **开源未公证版本首次打开提示：** 首次启动可右键点击 **Aria2Flow.app** → **打开**，或在终端执行：
 > `xattr -dr com.apple.quarantine /Applications/Aria2Flow.app`
@@ -136,7 +136,7 @@ brew upgrade --cask aria2flow
 环境要求：**macOS 14+** 与 **Xcode / Swift 6**。
 
 ```bash
-git clone https://github.com/natelindev/Aria2Flow.git
+git clone https://github.com/fresnelworks/Aria2Flow.git
 cd Aria2Flow
 
 # 运行单元测试（Swift Testing）

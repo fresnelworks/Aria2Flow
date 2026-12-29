@@ -161,9 +161,7 @@ public actor LocalAria2Manager {
         }
 
         guard let binary = findAria2cBinary(customPath: customBinaryPath) else {
-            throw Aria2Error.localDaemonError(
-                "Local aria2c engine is not installed. Connect to a remote aria2 server, or install aria2 locally (brew install aria2)."
-            )
+            throw Aria2Error.localDaemonNotInstalled
         }
 
         let fm = FileManager.default
@@ -220,7 +218,7 @@ public actor LocalAria2Manager {
         do {
             try process.run()
         } catch {
-            throw Aria2Error.localDaemonError("Failed to start aria2c: \(error.localizedDescription)")
+            throw Aria2Error.localDaemonStartFailed(error.localizedDescription)
         }
 
         processBox.set(process)

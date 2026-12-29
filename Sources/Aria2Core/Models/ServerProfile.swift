@@ -160,19 +160,6 @@ public struct ServerProfile: Codable, Sendable, Hashable, Identifiable {
             isLocalManaged: true
         )
     }
-
-    public static func templateRemoteHTTPS() -> ServerProfile {
-        ServerProfile(
-            name: "Remote HTTPS Server",
-            rpcURLString: "https://aria2.example.com/jsonrpc",
-            transport: .auto,
-            proxyAuthKind: .none,
-            tlsPolicy: .systemTrust,
-            defaultDownloadDir: "",
-            localMountPath: "",
-            isLocalManaged: false
-        )
-    }
 }
 
 public struct ResolvedServerConfig: Sendable {

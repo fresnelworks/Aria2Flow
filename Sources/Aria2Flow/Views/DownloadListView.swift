@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct DownloadListView: View {
     @Bindable var store: AppStore
     @State private var isDropTargeted = false
+    @State private var showClearFailedDeleteConfirm = false
 
     private var failedCount: Int {
         store.count(for: .failed)
@@ -93,6 +94,23 @@ struct DownloadListView: View {
         .animation(FlowMotion.snappy, value: isDropTargeted)
         .onDrop(of: [.fileURL, .url, .plainText], isTargeted: $isDropTargeted) { providers in
             handleDrop(providers: providers)
+        }
+        .alert(
+            tr(store.isZH, "Clear Failed Tasks & Delete Files?", "清空失败任务并删除文件？"),
+            isPresented: $showClearFailedDeleteConfirm
+        ) {
+            Button(tr(store.isZH, "Delete Files & Clear", "删除文件并清空"), role: .destructive) {
+                Task {
+                    await store.clearAllFailed(deleteFiles: true)
+                }
+            }
+            Button(tr(store.isZH, "Cancel", "取消"), role: .cancel) {}
+        } message: {
+            Text(tr(
+                store.isZH,
+                "Partial downloads and .aria2 control files for \(failedCount) failed task(s) will be moved to Trash, or permanently deleted if the volume does not support Trash.",
+                "将同时删除 \(failedCount) 个失败任务的未完成文件和 .aria2 控制文件。支持废纸篓的磁盘会移至废纸篓，网络共享盘（SMB/NFS）可能会被永久删除。"
+            ))
         }
     }
 
@@ -198,8 +216,12 @@ struct DownloadListView: View {
 
             Button {
                 let shouldDelete = store.canDeleteLocalFilesOnSelectedServer && store.deleteFilesWhenClearingFailed
-                Task {
-                    await store.clearAllFailed(deleteFiles: shouldDelete)
+                if shouldDelete {
+                    showClearFailedDeleteConfirm = true
+                } else {
+                    Task {
+                        await store.clearAllFailed(deleteFiles: false)
+                    }
                 }
             } label: {
                 HStack(spacing: 5) {

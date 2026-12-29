@@ -13,6 +13,7 @@ final class UpdaterService {
 
     private(set) var isCheckingFallback: Bool = false
     private(set) var fallbackStatusMessage: String?
+    private var preferredIsZH: Bool?
 
     var isAvailable: Bool {
         core.isSparkleActive
@@ -40,7 +41,8 @@ final class UpdaterService {
         }
     }
 
-    func checkForUpdates() {
+    func checkForUpdates(isZH: Bool? = nil) {
+        preferredIsZH = isZH
         fallbackStatusMessage = nil
         core.checkForUpdates()
     }
@@ -56,7 +58,7 @@ final class UpdaterService {
         isCheckingFallback = true
         defer { isCheckingFallback = false }
 
-        let isZH = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
+        let isZH = preferredIsZH ?? (Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true)
         do {
             var req = URLRequest(url: Self.appcastJSONURL)
             req.timeoutInterval = 10

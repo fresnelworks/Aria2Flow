@@ -226,7 +226,7 @@ struct Aria2FlowApp: App {
             CommandGroup(after: .appInfo) {
                 if store.updater.isAvailable {
                     Button(tr(store.isZH, "Check for Updates…", "检查更新…")) {
-                        store.updater.checkForUpdates()
+                        store.updater.checkForUpdates(isZH: store.isZH)
                     }
                     .disabled(!store.updater.canCheckForUpdates)
                 }
