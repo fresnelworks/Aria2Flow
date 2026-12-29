@@ -1,8 +1,8 @@
 cask "aria2flow" do
-  version "0.1.0"
-  sha256 :no_check
+  version "1.0.0"
+  sha256 "c8276f63c1336549515e3562860b7699921a5a74423c78f3db94dbef9fb3e1dc"
 
-  url "https://github.com/fresnelworks/Aria2Flow/releases/download/v#{version}/Aria2Flow-#{version}-universal.dmg"
+  url "https://downloads.fresnelworks.com/aria2flow/Aria2Flow-#{version}-arm64.dmg"
   name "Aria2Flow"
   desc "Modern native macOS client for local and remote HTTPS/WSS aria2 servers"
   homepage "https://fresnelworks.com/aria2flow"

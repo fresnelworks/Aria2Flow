@@ -938,12 +938,17 @@ private struct LocalDaemonSettingsTab: View {
                 if let status = store.localDaemonStatus {
                     LabeledContent(tr(store.isZH, "Detected Binary", "检测到的程序")) {
                         HStack(spacing: 8) {
-                            Text(status.binaryPath ?? tr(store.isZH, "Not found (install via: brew install aria2)", "未找到（可执行 brew install aria2 安装）"))
+                            let isBundled = status.binaryPath?.contains(".app/Contents/") == true
+                            Text(
+                                isBundled
+                                    ? tr(store.isZH, "Built-in aria2c (Aria2Flow.app)", "内置 aria2c 引擎（开箱即用）")
+                                    : (status.binaryPath ?? tr(store.isZH, "Not installed", "未安装本地引擎"))
+                            )
                                 .font(.caption.monospaced())
-                                .foregroundStyle(status.binaryPath == nil ? .red : .secondary)
+                                .foregroundStyle(status.binaryPath == nil ? .secondary : (isBundled ? FlowPalette.success : .secondary))
 
                             if status.binaryPath == nil {
-                                Button(tr(store.isZH, "Copy Command", "复制命令")) {
+                                Button(tr(store.isZH, "Copy Homebrew Command", "复制安装命令")) {
                                     NSPasteboard.general.clearContents()
                                     NSPasteboard.general.setString("brew install aria2", forType: .string)
                                 }
@@ -1016,20 +1021,33 @@ private struct UpdatesSettingsTab: View {
 
     var body: some View {
         Form {
-            Section(tr(store.isZH, "Automatic Updates (Sparkle)", "自动更新（Sparkle）")) {
+            Section(tr(store.isZH, "Software Updates", "软件更新")) {
+                LabeledContent(tr(store.isZH, "Current Version", "当前版本")) {
+                    Text("v\(store.updater.currentVersion)")
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+
                 if store.updater.isAvailable {
                     Toggle(tr(store.isZH, "Automatically check for updates", "自动检查更新"), isOn: Binding(
                         get: { store.updater.automaticallyChecksForUpdates },
                         set: { store.updater.automaticallyChecksForUpdates = $0 }
                     ))
-                    Button(tr(store.isZH, "Check for Updates Now…", "立即检查更新…")) {
+                }
+
+                HStack(spacing: 10) {
+                    Button(tr(store.isZH, "Check for Updates…", "检查更新…")) {
                         store.updater.checkForUpdates()
                     }
                     .disabled(!store.updater.canCheckForUpdates)
-                } else {
-                    Text(tr(store.isZH, "Sparkle updater activates automatically in packaged Aria2Flow.app releases. You can also update via Homebrew Cask.", "Sparkle 自动更新会在打包后的 Aria2Flow.app 发布版中自动启用，也支持通过 Homebrew Cask 更新。"))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+
+                    if store.updater.isCheckingFallback {
+                        ProgressView().controlSize(.small)
+                    } else if let msg = store.updater.fallbackStatusMessage {
+                        Text(msg)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
 

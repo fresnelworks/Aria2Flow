@@ -228,45 +228,73 @@ struct DownloadListView: View {
     // MARK: - Crafted Onboarding / Empty / Error States
 
     private func connectionErrorHero(message: String) -> some View {
-        VStack(spacing: 18) {
+        let isLocalUnstarted = store.selectedProfile.isLocalManaged
+        let hasLocalBinary = store.localDaemonStatus?.binaryPath != nil
+
+        return VStack(spacing: 18) {
             AppIconMarkView(size: 68)
 
             VStack(spacing: 6) {
-                Text(tr(store.isZH, "Connect to an aria2 Server", "连接到 aria2 服务器"))
-                    .font(.title3.weight(.semibold))
-                Text(message)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 380)
+                Text(
+                    isLocalUnstarted
+                        ? (hasLocalBinary
+                            ? tr(store.isZH, "Start Local Engine or Connect a Server", "启动本地引擎或连接远程服务器")
+                            : tr(store.isZH, "Connect to an aria2 Server", "连接到 aria2 服务器"))
+                        : tr(store.isZH, "Unable to Reach Server", "无法连接到服务器")
+                )
+                .font(.title3.weight(.semibold))
+
+                Text(
+                    isLocalUnstarted
+                        ? (hasLocalBinary
+                            ? tr(store.isZH, "Launch the built-in local aria2 engine with one click, or connect to your NAS / remote HTTPS/WSS server.", "一键启动本地下载引擎，或添加你的 NAS / 远程 HTTPS/WSS 服务器。")
+                            : tr(store.isZH, "Connect to a NAS or remote aria2 server, or install local aria2 via Homebrew.", "可直接添加 NAS / 远程 aria2 服务器，或通过 Homebrew 安装本地 aria2 引擎。"))
+                        : message
+                )
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 400)
             }
 
             HStack(spacing: 10) {
-                Button {
-                    store.openNewServerEditor()
-                } label: {
-                    Label(tr(store.isZH, "Add Server", "添加服务器"), systemImage: "plus")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .background(FlowPalette.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(.white.opacity(0.14), lineWidth: 0.75)
-                        )
-                }
-                .buttonStyle(ScalePressButtonStyle())
-
-                Button(tr(store.isZH, "Retry", "重试")) {
-                    Task { await store.connect(to: store.selectedServerID) }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-
-                if store.selectedProfile.isLocalManaged {
-                    Button(tr(store.isZH, "Start Local aria2c", "启动本地 aria2c")) {
+                if isLocalUnstarted && hasLocalBinary {
+                    Button {
                         Task { await store.startLocalDaemon() }
+                    } label: {
+                        Label(tr(store.isZH, "Start Local Engine", "启动本地引擎"), systemImage: "play.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                            .background(FlowPalette.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(ScalePressButtonStyle())
+
+                    Button(tr(store.isZH, "Add Remote Server", "添加远程服务器")) {
+                        store.openNewServerEditor()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                } else {
+                    Button {
+                        store.openNewServerEditor()
+                    } label: {
+                        Label(tr(store.isZH, "Add Server", "添加服务器"), systemImage: "plus")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                            .background(FlowPalette.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(.white.opacity(0.14), lineWidth: 0.75)
+                            )
+                    }
+                    .buttonStyle(ScalePressButtonStyle())
+
+                    Button(tr(store.isZH, "Retry", "重试")) {
+                        Task { await store.connect(to: store.selectedServerID) }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.large)

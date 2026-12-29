@@ -79,11 +79,28 @@ public actor LocalAria2Manager {
         supportDir.appendingPathComponent("aria2.conf")
     }
 
-    public func findAria2cBinary(customPath: String = "") -> String? {
+    public func bundledAria2cPath(bundleURL: URL = Bundle.main.bundleURL) -> String? {
+        let fm = FileManager.default
+        let candidates = [
+            bundleURL.appendingPathComponent("Contents/Helpers/aria2c").path,
+            bundleURL.appendingPathComponent("Contents/Resources/bin/aria2c").path,
+            bundleURL.appendingPathComponent("Contents/MacOS/aria2c").path,
+        ]
+        for path in candidates where fm.isExecutableFile(atPath: path) {
+            return path
+        }
+        return nil
+    }
+
+    public func findAria2cBinary(customPath: String = "", bundleURL: URL = Bundle.main.bundleURL) -> String? {
         let fm = FileManager.default
         let trimmed = customPath.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty && fm.isExecutableFile(atPath: trimmed) {
             return trimmed
+        }
+
+        if let bundled = bundledAria2cPath(bundleURL: bundleURL) {
+            return bundled
         }
 
         let commonPaths = [
@@ -144,7 +161,9 @@ public actor LocalAria2Manager {
         }
 
         guard let binary = findAria2cBinary(customPath: customBinaryPath) else {
-            throw Aria2Error.localDaemonError("aria2c not found. Install it with: brew install aria2")
+            throw Aria2Error.localDaemonError(
+                "Local aria2c engine is not installed. Connect to a remote aria2 server, or install aria2 locally (brew install aria2)."
+            )
         }
 
         let fm = FileManager.default
@@ -186,6 +205,15 @@ public actor LocalAria2Manager {
         process.executableURL = URL(fileURLWithPath: binary)
         process.arguments = args
         process.currentDirectoryURL = supportDir
+        let osslModulesDir = URL(fileURLWithPath: binary)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Frameworks/aria2-libs/ossl-modules")
+        if fm.fileExists(atPath: osslModulesDir.path) {
+            var env = ProcessInfo.processInfo.environment
+            env["OPENSSL_MODULES"] = osslModulesDir.path
+            process.environment = env
+        }
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
 

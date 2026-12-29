@@ -19,7 +19,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.0"),
-        .package(url: "https://github.com/fresnelworks/FresnelKit.git", from: "1.0.0")
+        .package(url: "https://github.com/fresnelworks/FresnelKit.git", from: "1.3.0")
     ],
     targets: [
         .target(

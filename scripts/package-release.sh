@@ -4,8 +4,8 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 RELEASE_KIT_SCRIPT="${FRESNEL_RELEASE_KIT_SCRIPT:-${ROOT_DIR}/../FresnelWorks/release-kit/scripts/macos-sign-and-package.sh}"
 
-VERSION="${VERSION:-0.1.0}"
-BUILD_NUMBER="${BUILD_NUMBER:-1}"
+VERSION="${VERSION:-1.0.0}"
+BUILD_NUMBER="${BUILD_NUMBER:-10}"
 UNIVERSAL="${UNIVERSAL:-1}"
 ARCH="$([[ "$UNIVERSAL" == "1" ]] && echo "universal" || uname -m)"
 

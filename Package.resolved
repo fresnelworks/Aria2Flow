@@ -1,13 +1,13 @@
 {
-  "originHash" : "b53eba0d69fe5767bf11911dd851c655e911ed4acd156660eedff98512f514d8",
+  "originHash" : "01d68f7ac4bbfc0c8939ce449744561f28b4275576355846fb6c34c9be9629b6",
   "pins" : [
     {
       "identity" : "fresnelkit",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/fresnelworks/FresnelKit.git",
       "state" : {
-        "revision" : "fc998af142aa234988f1a52248247c2c8c645c79",
-        "version" : "1.2.0"
+        "revision" : "d1f668db76730cfc74bb31907cf9f5a9a962b6ba",
+        "version" : "1.3.0"
       }
     },
     {
