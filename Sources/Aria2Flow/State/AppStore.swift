@@ -850,13 +850,28 @@ final class AppStore {
             session.globalStat = snapshot.globalStat
         }
 
-        // Append speed sample only while traffic is flowing (or once on transition to zero)
+        // Maintain a strictly monotonic, recent (<= 90 s) sliding speed window.
+        // Reset across sleep/idle gaps (> 15 s) or backward clock jumps so Charts never
+        // interpolates across multi-hour/multi-day gaps or draws stale spikes beside 0 B/s.
         let now = snapshot.fetchedAt
         let hasTraffic = snapshot.globalStat.downloadSpeed > 0 || snapshot.globalStat.uploadSpeed > 0
         let lastHadTraffic = (session.globalSpeedHistory.last?.downloadBytesPerSec ?? 0) > 0
             || (session.globalSpeedHistory.last?.uploadBytesPerSec ?? 0) > 0
         var speedHistoryChanged = false
-        if hasTraffic || lastHadTraffic || session.globalSpeedHistory.count < 2 {
+
+        if let lastTs = session.globalSpeedHistory.last?.timestamp {
+            let delta = now.timeIntervalSince(lastTs)
+            if delta < 0 || delta > 15 {
+                session.globalSpeedHistory.removeAll(keepingCapacity: true)
+                speedHistoryChanged = true
+            }
+        }
+        let cutoff = now.addingTimeInterval(-90)
+        if let firstTs = session.globalSpeedHistory.first?.timestamp, firstTs < cutoff {
+            session.globalSpeedHistory.removeAll { $0.timestamp < cutoff }
+            speedHistoryChanged = true
+        }
+        if hasTraffic || lastHadTraffic {
             session.globalSpeedHistory.append(SpeedSample(
                 timestamp: now,
                 downloadBytesPerSec: snapshot.globalStat.downloadSpeed,
@@ -866,11 +881,21 @@ final class AppStore {
                 session.globalSpeedHistory.removeFirst(session.globalSpeedHistory.count - 60)
             }
             speedHistoryChanged = true
+        } else if !session.globalSpeedHistory.isEmpty && !session.globalSpeedHistory.contains(where: { $0.downloadBytesPerSec > 0 || $0.uploadBytesPerSec > 0 }) {
+            session.globalSpeedHistory.removeAll(keepingCapacity: true)
+            speedHistoryChanged = true
         }
 
         var taskHistoryChanged = false
         for task in snapshot.tasks where task.status == .active || task.downloadSpeed > 0 || task.uploadSpeed > 0 {
             var list = session.taskSpeedHistory[task.gid] ?? []
+            if let lastTs = list.last?.timestamp {
+                let delta = now.timeIntervalSince(lastTs)
+                if delta < 0 || delta > 15 {
+                    list.removeAll(keepingCapacity: true)
+                }
+            }
+            list.removeAll { $0.timestamp < cutoff }
             list.append(SpeedSample(
                 timestamp: now,
                 downloadBytesPerSec: task.downloadSpeed,

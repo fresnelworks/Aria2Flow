@@ -342,7 +342,7 @@ private struct ThroughputHeroHeader: View {
                             endPoint: .bottom
                         )
                     )
-                    .interpolationMethod(.catmullRom)
+                    .interpolationMethod(.monotone)
 
                     LineMark(
                         x: .value("T", sample.timestamp),
@@ -350,10 +350,11 @@ private struct ThroughputHeroHeader: View {
                     )
                     .foregroundStyle(FlowPalette.accent.opacity(0.75))
                     .lineStyle(StrokeStyle(lineWidth: 1.5))
-                    .interpolationMethod(.catmullRom)
+                    .interpolationMethod(.monotone)
                 }
                 .chartXAxis(.hidden)
                 .chartYAxis(.hidden)
+                .chartYScale(domain: .automatic(includesZero: true))
                 .frame(maxWidth: 160, maxHeight: 30)
                 .transition(.opacity)
             }
@@ -408,21 +409,31 @@ private struct StatusBarView: View {
         .background(.bar.opacity(0.8))
     }
 
+    private var isLocalStopped: Bool {
+        if case .error = store.connectionState {
+            return store.selectedProfile.isLocalManaged && !(store.localDaemonStatus?.isRunning ?? false)
+        }
+        return false
+    }
+
     private var statusDotColor: Color {
         switch store.connectionState {
         case .connected: return FlowPalette.success
         case .connecting: return FlowPalette.warning
-        case .error: return FlowPalette.danger
+        case .error: return isLocalStopped ? .secondary.opacity(0.45) : FlowPalette.danger
         case .disconnected: return .secondary
         }
     }
 
     private var isConnectionError: Bool {
-        if case .error = store.connectionState { return true }
+        if case .error = store.connectionState { return !isLocalStopped }
         return false
     }
 
     private var connectionHelpText: String {
+        if isLocalStopped {
+            return tr(store.isZH, "Local aria2 engine is stopped", "本地 aria2 引擎未启动")
+        }
         if case .error(let message) = store.connectionState {
             return message
         }
@@ -437,6 +448,9 @@ private struct StatusBarView: View {
         case .connecting:
             return "\(store.selectedProfile.name) · \(tr(store.isZH, "Connecting…", "连接中…"))"
         case .error(let message):
+            if isLocalStopped {
+                return "\(store.selectedProfile.name) · \(tr(store.isZH, "Engine stopped", "引擎未启动"))"
+            }
             return "\(store.selectedProfile.name) · \(message)"
         case .disconnected:
             return tr(store.isZH, "Disconnected", "未连接")

@@ -50,7 +50,7 @@ struct SidebarView: View {
                         SidebarServerRow(
                             name: profile.name,
                             subtitle: serverSubtitle(profile: profile),
-                            dotColor: serverDotColor(for: profile.id),
+                            dotColor: serverDotColor(for: profile),
                             isPulsing: isActivelyTransferring(for: profile.id),
                             isSelected: isSelected,
                             configureHelp: tr(store.isZH, "Configure Server", "配置服务器"),
@@ -130,11 +130,15 @@ struct SidebarView: View {
         return false
     }
 
-    private func serverDotColor(for serverID: UUID) -> Color {
-        switch store.connectionState(for: serverID) {
+    private func serverDotColor(for profile: ServerProfile) -> Color {
+        switch store.connectionState(for: profile.id) {
         case .connected: return FlowPalette.success
         case .connecting: return FlowPalette.warning
-        case .error: return FlowPalette.danger
+        case .error:
+            if profile.isLocalManaged && !(store.localDaemonStatus?.isRunning ?? false) {
+                return .secondary.opacity(0.42)
+            }
+            return FlowPalette.danger
         case .disconnected: return .secondary.opacity(0.38)
         }
     }
@@ -154,6 +158,9 @@ struct SidebarView: View {
         case .connecting:
             return tr(store.isZH, "Connecting…", "连接中…")
         case .error:
+            if profile.isLocalManaged && !(store.localDaemonStatus?.isRunning ?? false) {
+                return tr(store.isZH, "Stopped", "未启动")
+            }
             return tr(store.isZH, "Disconnected", "连接失败")
         case .disconnected:
             if let endpoints = try? RPCURLBuilder.build(from: profile.rpcURLString) {

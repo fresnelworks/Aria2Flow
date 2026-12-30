@@ -230,7 +230,7 @@ struct InspectorView: View {
                             endPoint: .bottom
                         )
                     )
-                    .interpolationMethod(.catmullRom)
+                    .interpolationMethod(.monotone)
 
                     LineMark(
                         x: .value("Time", sample.timestamp),
@@ -238,10 +238,11 @@ struct InspectorView: View {
                     )
                     .foregroundStyle(FlowPalette.accent)
                     .lineStyle(StrokeStyle(lineWidth: 1.75))
-                    .interpolationMethod(.catmullRom)
+                    .interpolationMethod(.monotone)
                 }
                 .chartXAxis(.hidden)
                 .chartYAxis(.hidden)
+                .chartYScale(domain: .automatic(includesZero: true))
                 .frame(height: 62)
             } else {
                 Text(tr(store.isZH, "Waiting for live transfer data…", "等待实时速率采样…"))

@@ -357,21 +357,48 @@ struct DownloadListView: View {
             }
 
             if store.searchQuery.isEmpty {
-                Button {
-                    store.showAddDownloadSheet = true
-                } label: {
-                    Label(tr(store.isZH, "Add Download", "添加下载"), systemImage: "plus")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .background(FlowPalette.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(.white.opacity(0.14), lineWidth: 0.75)
-                        )
+                HStack(spacing: 10) {
+                    Button {
+                        store.showAddDownloadSheet = true
+                    } label: {
+                        Label(tr(store.isZH, "Add Download", "添加下载"), systemImage: "plus")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                            .background(FlowPalette.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(.white.opacity(0.14), lineWidth: 0.75)
+                            )
+                    }
+                    .buttonStyle(ScalePressButtonStyle())
+
+                    Button {
+                        withAnimation(FlowMotion.snappy) {
+                            store.viewMode = .minimal
+                        }
+                    } label: {
+                        Label(tr(store.isZH, "Minimal Mode", "极简悬浮模式"), systemImage: "rectangle")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 8)
+                            .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(.primary.opacity(0.09), lineWidth: 0.75)
+                            )
+                    }
+                    .buttonStyle(ScalePressButtonStyle())
                 }
-                .buttonStyle(ScalePressButtonStyle())
+
+                HStack(spacing: 14) {
+                    emptyShortcutPill(keys: "⌘N", label: tr(store.isZH, "Add URL", "添加链接"))
+                    emptyShortcutPill(keys: "⌘\\", label: tr(store.isZH, "Minimal", "极简视图"))
+                    emptyShortcutPill(keys: "⌘⇧N", label: tr(store.isZH, "Add Server", "添加服务器"))
+                }
+                .padding(.top, 4)
             } else {
                 Button(tr(store.isZH, "Clear Filter", "清除筛选")) {
                     withAnimation(FlowMotion.snappy) {
@@ -383,6 +410,24 @@ struct DownloadListView: View {
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func emptyShortcutPill(keys: String, label: String) -> some View {
+        HStack(spacing: 5) {
+            Text(keys)
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 5.5)
+                .padding(.vertical, 2)
+                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                        .strokeBorder(.primary.opacity(0.08), lineWidth: 0.6)
+                )
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
+        }
     }
 
     // MARK: - Context Menu

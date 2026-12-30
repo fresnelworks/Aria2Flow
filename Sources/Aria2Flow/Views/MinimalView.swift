@@ -254,32 +254,63 @@ struct MinimalView: View {
             )
 
             if case .error(let message) = store.connectionState {
-                Text(message)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(FlowPalette.danger)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .help(message)
+                let isLocalStopped = store.selectedProfile.isLocalManaged
+                    && !(store.localDaemonStatus?.isRunning ?? false)
+                    && store.localDaemonStatus?.binaryPath != nil
 
-                Spacer(minLength: 6)
+                if isLocalStopped {
+                    Text(tr(store.isZH, "Local engine stopped", "本地引擎未启动"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
 
-                Button {
-                    Task { await store.connect(to: store.selectedServerID) }
-                } label: {
-                    Text(tr(store.isZH, "Retry", "重试"))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3.5)
-                        .background(FlowPalette.accent, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    Spacer(minLength: 6)
+
+                    Button {
+                        Task { await store.startLocalDaemon() }
+                    } label: {
+                        Text(tr(store.isZH, "Start Engine", "启动引擎"))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3.5)
+                            .background(FlowPalette.accent, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(ScalePressButtonStyle())
+
+                    Button(tr(store.isZH, "Add Server", "添加服务器")) {
+                        store.openNewServerEditor()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                } else {
+                    Text(message)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(FlowPalette.danger)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(message)
+
+                    Spacer(minLength: 6)
+
+                    Button {
+                        Task { await store.connect(to: store.selectedServerID) }
+                    } label: {
+                        Text(tr(store.isZH, "Retry", "重试"))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3.5)
+                            .background(FlowPalette.accent, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(ScalePressButtonStyle())
+
+                    Button(tr(store.isZH, "Edit Server", "编辑服务器")) {
+                        store.openEditServerEditor(store.selectedProfile)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
-                .buttonStyle(ScalePressButtonStyle())
-
-                Button(tr(store.isZH, "Edit Server", "编辑服务器")) {
-                    store.openEditServerEditor(store.selectedProfile)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             } else {
                 Text(connectedFooterText)
                     .font(.system(size: 11))
@@ -306,7 +337,11 @@ struct MinimalView: View {
         switch store.connectionState {
         case .connected: return FlowPalette.success
         case .connecting: return FlowPalette.warning
-        case .error: return FlowPalette.danger
+        case .error:
+            if store.selectedProfile.isLocalManaged && !(store.localDaemonStatus?.isRunning ?? false) {
+                return .secondary.opacity(0.45)
+            }
+            return FlowPalette.danger
         case .disconnected: return .secondary
         }
     }
