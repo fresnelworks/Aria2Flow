@@ -258,7 +258,7 @@ struct FloatingToastView: View {
                     lineWidth: 0.75
                 )
         )
-        .shadow(color: .black.opacity(0.16), radius: 14, y: 6)
+        .shadow(color: .black.opacity(0.10), radius: 6, y: 2)
     }
 }
 
@@ -355,6 +355,6 @@ struct AppIconMarkView: View {
             }
         }
         .frame(width: size, height: size)
-        .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
+        .shadow(color: .black.opacity(0.10), radius: 5, y: 2)
     }
 }
