@@ -71,6 +71,7 @@ struct ContentView: View {
                     }
                     .padding(.horizontal, 10)
                     .frame(height: 40)
+                    .background(WindowTitlebarDoubleClickArea())
 
                     SidebarView(store: store)
                 }
@@ -283,9 +284,12 @@ struct ContentView: View {
         .padding(.horizontal, 14)
         .frame(height: 40)
         .background {
-            Rectangle()
-                .fill(.bar.opacity(0.65))
-                .allowsHitTesting(false)
+            ZStack {
+                Rectangle()
+                    .fill(.bar.opacity(0.65))
+                    .allowsHitTesting(false)
+                WindowTitlebarDoubleClickArea()
+            }
         }
     }
 }

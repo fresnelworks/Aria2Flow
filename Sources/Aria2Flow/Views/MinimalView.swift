@@ -51,6 +51,10 @@ struct MinimalView: View {
             .padding(.horizontal, 12)
             .padding(.top, 8)
             .padding(.bottom, 10)
+            .background(alignment: .top) {
+                WindowTitlebarDoubleClickArea()
+                    .frame(height: 36)
+            }
             .ignoresSafeArea(.container, edges: .top)
 
             if let banner = store.bannerMessage {

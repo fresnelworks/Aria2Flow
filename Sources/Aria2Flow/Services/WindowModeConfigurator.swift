@@ -236,3 +236,43 @@ struct WindowModeConfigurator: NSViewRepresentable {
         }
     }
 }
+
+/// Placed behind custom integrated titlebar rows so empty titlebar space keeps native macOS
+/// window dragging AND handles double-clicking to zoom/fill (or minimize/ignore) according to
+/// macOS System Settings (`AppleActionOnDoubleClick`).
+struct WindowTitlebarDoubleClickArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        TitlebarDoubleClickNSView()
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class TitlebarDoubleClickNSView: NSView {
+        override var mouseDownCanMoveWindow: Bool { true }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseUp(with event: NSEvent) {
+            guard event.clickCount == 2, let window else {
+                super.mouseUp(with: event)
+                return
+            }
+            Self.performDoubleClickAction(on: window)
+        }
+
+        @MainActor
+        private static func performDoubleClickAction(on window: NSWindow) {
+            guard !window.styleMask.contains(.fullScreen) else { return }
+            let action = UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") ?? "Maximize"
+            switch action {
+            case "Minimize":
+                window.performMiniaturize(nil)
+            case "None":
+                break
+            default:
+                // Covers "Maximize", macOS Sequoia+ "Fill", and unset default.
+                window.performZoom(nil)
+            }
+        }
+    }
+}

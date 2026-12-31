@@ -773,53 +773,135 @@ private struct DownloadCardRow: View, Equatable {
 /// multi-select (`⌘-click`, `⇧-click`, `⌘A`, arrow keys) works while letting `DownloadCardRow`
 /// draw its own crisp rounded card highlight without AppKit's full-width blue selection bar.
 private struct TableViewMultiSelectConfigurator: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async {
-            configureTableView(near: view)
-        }
-        return view
+    func makeNSView(context: Context) -> TableViewObserverNSView {
+        TableViewObserverNSView()
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
-        DispatchQueue.main.async {
-            configureTableView(near: nsView)
-        }
+    func updateNSView(_ nsView: TableViewObserverNSView, context: Context) {
+        nsView.scheduleConfigure()
     }
 
-    @MainActor
-    private func configureTableView(near view: NSView) {
-        var root: NSView? = view
-        for _ in 0..<4 {
-            if let parent = root?.superview {
-                root = parent
-            }
-        }
-        guard let searchRoot = root,
-              let tableView = findTableView(in: searchRoot) else {
-            return
-        }
-        if tableView.selectionHighlightStyle != .none {
-            tableView.selectionHighlightStyle = .none
-        }
-        if !tableView.allowsMultipleSelection {
-            tableView.allowsMultipleSelection = true
-        }
-        if !tableView.allowsEmptySelection {
-            tableView.allowsEmptySelection = true
-        }
+    static func dismantleNSView(_ nsView: TableViewObserverNSView, coordinator: ()) {
+        nsView.tearDown()
     }
 
     @MainActor
-    private func findTableView(in view: NSView) -> NSTableView? {
-        if let tv = view as? NSTableView {
-            return tv
+    final class TableViewObserverNSView: NSView {
+        private weak var observedTableView: NSTableView?
+        private var highlightStyleObservation: NSKeyValueObservation?
+        private var pendingConfigure = false
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToSuperview() {
+            super.viewDidMoveToSuperview()
+            scheduleConfigure()
         }
-        for sub in view.subviews {
-            if let found = findTableView(in: sub) {
-                return found
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil {
+                tearDown()
+            } else {
+                scheduleConfigure()
             }
         }
-        return nil
+
+        override func layout() {
+            super.layout()
+            guard let tableView = observedTableView,
+                  tableView.selectionHighlightStyle == .none else {
+                scheduleConfigure()
+                return
+            }
+        }
+
+        func tearDown() {
+            highlightStyleObservation?.invalidate()
+            highlightStyleObservation = nil
+            observedTableView = nil
+        }
+
+        func scheduleConfigure() {
+            configureIfPossible()
+            guard !pendingConfigure else { return }
+            pendingConfigure = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.pendingConfigure = false
+                self.configureIfPossible()
+            }
+        }
+
+        private func configureIfPossible() {
+            guard let tableView = locateAssociatedTableView() else {
+                return
+            }
+
+            if observedTableView !== tableView {
+                highlightStyleObservation?.invalidate()
+                observedTableView = tableView
+                highlightStyleObservation = tableView.observe(\.selectionHighlightStyle, options: [.new]) { [weak tableView] _, _ in
+                    MainActor.assumeIsolated {
+                        guard let tableView, tableView.selectionHighlightStyle != .none else { return }
+                        Self.applySettings(to: tableView)
+                    }
+                }
+            }
+
+            Self.applySettings(to: tableView)
+        }
+
+        private static func applySettings(to tableView: NSTableView) {
+            if tableView.selectionHighlightStyle != .none {
+                tableView.selectionHighlightStyle = .none
+            }
+            if !tableView.allowsMultipleSelection {
+                tableView.allowsMultipleSelection = true
+            }
+            if !tableView.allowsEmptySelection {
+                tableView.allowsEmptySelection = true
+            }
+            tableView.enumerateAvailableRowViews { rowView, _ in
+                if rowView.selectionHighlightStyle != .none {
+                    rowView.selectionHighlightStyle = .none
+                }
+            }
+        }
+
+        private func locateAssociatedTableView() -> NSTableView? {
+            if let existing = observedTableView, existing.window === window, existing.window != nil {
+                return existing
+            }
+            guard let searchRoot = window?.contentView else {
+                return nil
+            }
+            var candidates: [NSTableView] = []
+            collectTableViews(in: searchRoot, into: &candidates)
+            guard !candidates.isEmpty else { return nil }
+            if candidates.count == 1 {
+                return candidates[0]
+            }
+            let myFrameInWindow = convert(bounds, to: nil)
+            if !myFrameInWindow.isEmpty {
+                if let matching = candidates.first(where: { tableView in
+                    let host = tableView.enclosingScrollView ?? tableView
+                    return host.convert(host.bounds, to: nil).intersects(myFrameInWindow)
+                }) {
+                    return matching
+                }
+            }
+            return candidates.first
+        }
+
+        private func collectTableViews(in view: NSView, into result: inout [NSTableView]) {
+            if let tableView = view as? NSTableView {
+                result.append(tableView)
+                return
+            }
+            for subview in view.subviews {
+                collectTableViews(in: subview, into: &result)
+            }
+        }
     }
 }
